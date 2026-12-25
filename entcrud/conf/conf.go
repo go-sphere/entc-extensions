@@ -4,8 +4,7 @@ package conf
 // [github.com/go-sphere/entc-extensions/entcrud.BindFiles].
 type FilesConf struct {
 	// Dir is the output directory, created if missing. Required; a relative
-	// path is resolved against the working directory, and a symlink is
-	// rejected.
+	// path is resolved against the working directory.
 	Dir string
 	// Package is the Go package name of the generated files. Empty means
 	// "bind".
@@ -71,8 +70,8 @@ func WithIgnoreFields(fields ...string) Option {
 // converter must be an exported top-level function (not a closure or method)
 // with one parameter that accepts the protobuf field value, or the pointed-to
 // value for pointer fields, and one result assignable to the setter argument,
-// for example func(int64) time.Time. Anything else is reported in a
-// [*TypeMismatchListError]. It is not called for an absent value.
+// for example func(int64) time.Time. Anything else is an error. It is not called
+// for an absent value.
 func WithCustomFieldConverter(field string, converter any) Option {
 	return func(c *EntityConf) {
 		if c.CustomFieldConverters == nil {

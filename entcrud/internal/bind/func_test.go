@@ -41,9 +41,9 @@ func TestEntityFile_MismatchReturnsStructuredError(t *testing.T) {
 		t.Fatal("expected type mismatch error")
 	}
 
-	var mismatch *conf.TypeMismatchListError
+	var mismatch *TypeMismatchListError
 	if !errors.As(err, &mismatch) {
-		t.Fatalf("expected *conf.TypeMismatchListError, got %T (%v)", err, err)
+		t.Fatalf("expected *TypeMismatchListError, got %T (%v)", err, err)
 	}
 	if len(mismatch.Items) != 1 {
 		t.Fatalf("expected 1 mismatch item, got %d", len(mismatch.Items))
@@ -86,7 +86,7 @@ func TestEntityFile_RejectsAnonymousCustomConverter(t *testing.T) {
 	)
 
 	_, err := render(createAction{}, entity)
-	var mismatch *conf.TypeMismatchListError
+	var mismatch *TypeMismatchListError
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("expected TypeMismatchListError, got %T (%v)", err, err)
 	}
@@ -100,7 +100,7 @@ func TestEntityFile_RejectsIncompatiblePointer(t *testing.T) {
 	entity := conf.NewEntity(sourceEntity{}, pointerTargetMessage{}, []any{createAction{}})
 
 	_, err := render(createAction{}, entity)
-	var mismatch *conf.TypeMismatchListError
+	var mismatch *TypeMismatchListError
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("expected TypeMismatchListError, got %T (%v)", err, err)
 	}
@@ -231,7 +231,7 @@ func TestEntityFile_RejectsIntegerToString(t *testing.T) {
 	entity := conf.NewEntity(enumSourceEntity{}, enumTargetMessage{}, []any{enumCreateAction{}})
 
 	_, err := render(enumCreateAction{}, entity)
-	var mismatch *conf.TypeMismatchListError
+	var mismatch *TypeMismatchListError
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("expected TypeMismatchListError, got %T (%v)", err, err)
 	}
@@ -373,7 +373,7 @@ func TestEntityFile_AcronymAndDigitFieldsViaTags(t *testing.T) {
 	// rejected rather than silently skipped.
 	unconverted := conf.NewEntity(taggedAcronymSource{}, taggedAcronymTarget{}, []any{taggedAcronymCreate{}})
 	_, err := render(taggedAcronymCreate{}, unconverted)
-	var mismatch *conf.TypeMismatchListError
+	var mismatch *TypeMismatchListError
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("expected TypeMismatchListError for IPV4 <-> IpV4, got %T (%v)", err, err)
 	}
@@ -663,7 +663,7 @@ func (uuidAction) SetToken([16]byte) {}
 // this one comes from a request.
 func TestEntityFile_RejectsSliceToArray(t *testing.T) {
 	_, err := render(uuidAction{}, conf.NewEntity(uuidEntity{}, bytesMessage{}, nil))
-	if _, ok := errors.AsType[*conf.TypeMismatchListError](err); !ok {
-		t.Fatalf("error = %v, want *conf.TypeMismatchListError", err)
+	if _, ok := errors.AsType[*TypeMismatchListError](err); !ok {
+		t.Fatalf("error = %v, want *TypeMismatchListError", err)
 	}
 }

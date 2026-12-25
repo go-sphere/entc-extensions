@@ -27,10 +27,10 @@ import (
 // overwrites them and deletes the ones it no longer generates. Other files are
 // kept, and BindFiles fails rather than overwrite one.
 //
-// It also fails if c.Dir is empty, if an entity has a Source or
-// Target that is not a struct, if an option names an unknown field, and, with a
-// [*conf.TypeMismatchListError] covering all entities, if fields have
-// incompatible types. Nothing is written unless every file could be generated.
+// It also fails if c.Dir is empty, if an entity has a Source or Target that is not
+// a struct, if an option names an unknown field, or if fields have incompatible
+// types. The error for incompatible types lists all of them, one per line, with a
+// suggested fix. Nothing is written unless every file could be generated.
 func BindFiles(c *conf.FilesConf) error {
 	if c.Dir == "" {
 		return errors.New("entcrud: output directory is required")
@@ -41,13 +41,13 @@ func BindFiles(c *conf.FilesConf) error {
 	}
 
 	files := map[string][]byte{"options.go": bind.OptionsFile(pkgName)}
-	var mismatches []conf.TypeMismatchError
+	var mismatches []bind.TypeMismatchError
 	for _, entity := range c.Entities {
 		if len(entity.Actions) == 0 {
 			continue
 		}
 		content, err := bind.EntityFile(pkgName, entity)
-		if list, ok := errors.AsType[*conf.TypeMismatchListError](err); ok {
+		if list, ok := errors.AsType[*bind.TypeMismatchListError](err); ok {
 			mismatches = append(mismatches, list.Items...)
 			continue
 		}
@@ -57,7 +57,7 @@ func BindFiles(c *conf.FilesConf) error {
 		files[uniqueFileName(files, strings.ToLower(inspect.TypeOf(entity.Source).Name()))] = content
 	}
 	if len(mismatches) > 0 {
-		return &conf.TypeMismatchListError{Items: mismatches}
+		return &bind.TypeMismatchListError{Items: mismatches}
 	}
 	if err := (genfile.Kind{Header: bind.Header, Ext: ".go"}).Write(c.Dir, files); err != nil {
 		return fmt.Errorf("entcrud: %w", err)

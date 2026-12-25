@@ -1,4 +1,4 @@
-package conf
+package bind
 
 import (
 	"fmt"
@@ -29,17 +29,15 @@ func (e TypeMismatchError) Error() string {
 	)
 }
 
-// TypeMismatchListError is returned by
-// [github.com/go-sphere/entc-extensions/entcrud.BindFiles]. Items lists the
-// mismatched fields of all entities. Use errors.As to obtain it.
+// TypeMismatchListError lists every mismatched field, one per line.
 type TypeMismatchListError struct {
 	Items []TypeMismatchError
 }
 
 func (e *TypeMismatchListError) Error() string {
-	parts := make([]string, 0, len(e.Items))
+	lines := make([]string, 0, len(e.Items))
 	for _, item := range e.Items {
-		parts = append(parts, item.Error())
+		lines = append(lines, item.Error())
 	}
-	return strings.Join(parts, "; ")
+	return strings.Join(lines, "\n")
 }

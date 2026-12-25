@@ -1,4 +1,4 @@
-package entproto
+package protoschema
 
 import (
 	"strings"
@@ -18,7 +18,7 @@ func sourceOf(t *testing.T, a *Adapter, path string) string {
 	if fd == nil {
 		t.Fatalf("no file %s", path)
 	}
-	return string(protoSource(fd))
+	return string(Source(fd))
 }
 
 func TestProtoSource_Comments(t *testing.T) {
@@ -26,12 +26,12 @@ func TestProtoSource_Comments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := protoHeader + `
+	want := Header + `
 syntax = "proto3";
 
 package entpb;
 
-option go_package = "github.com/go-sphere/entc-extensions/entproto/testdata/ent/proto/entpb";
+option go_package = "github.com/go-sphere/entc-extensions/internal/protoschema/testdata/ent/proto/entpb";
 
 // A note.
 //

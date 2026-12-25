@@ -8,8 +8,8 @@ import (
 	"text/template"
 
 	"entgo.io/ent/entc/gen"
-	"github.com/go-sphere/entc-extensions/entproto"
 	"github.com/go-sphere/entc-extensions/internal/genfile"
+	"github.com/go-sphere/entc-extensions/internal/protoschema"
 )
 
 // header is the first line of every generated file.
@@ -35,7 +35,7 @@ func (p *packages) enum(node *gen.Type) string {
 
 // converterFile returns the source of the converters for node, whose message
 // is declared in the package named pbName.
-func converterFile(opts *Options, pbName string, node *gen.Type, fields []*entproto.FieldMappingDescriptor) ([]byte, error) {
+func converterFile(opts *Options, pbName string, node *gen.Type, fields []*protoschema.FieldMappingDescriptor) ([]byte, error) {
 	// The reserved names are the parameters and locals of converter.tmpl.
 	imports := genfile.NewImports("e", "v", "ok", "id", "err")
 	pkgs := &packages{

@@ -1,11 +1,9 @@
-package entproto
+package protoschema
 
 import (
 	"errors"
-	"math"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -57,7 +55,7 @@ func loadGraph(t *testing.T, schemaPath string) *gen.Graph {
 	g, err := entc.LoadGraph(schemaPath, &gen.Config{
 		Target:  filepath.Join(t.TempDir(), "ent"),
 		IDType:  &field.TypeInfo{Type: field.TypeInt64},
-		Package: "github.com/go-sphere/entc-extensions/entproto/testdata/ent",
+		Package: "github.com/go-sphere/entc-extensions/internal/protoschema/testdata/ent",
 	})
 	if err != nil {
 		t.Fatalf("LoadGraph failed: %v", err)
@@ -157,12 +155,8 @@ func TestLoadAdapter_FailedSchemaReferencedByFieldReturnsRootCause(t *testing.T)
 		)},
 	}}, nil)
 	_, err := LoadAdapter(&gen.Graph{Nodes: []*gen.Type{a, b}, Config: &gen.Config{Package: "example.com/app/ent"}})
-	dangling, ok := errors.AsType[*DanglingReferenceError](err)
-	if !ok {
-		t.Fatalf("LoadAdapter error = %v, want *DanglingReferenceError", err)
-	}
-	if dangling.Schema != "A" || dangling.Field != "bref" || dangling.RefSchema != "B" {
-		t.Fatalf("dangling = %+v, want A.bref -> B", dangling)
+	if err == nil || !strings.Contains(err.Error(), `A.bref references schema "B"`) {
+		t.Fatalf("LoadAdapter error = %v, want a failed reference from A.bref to B", err)
 	}
 }
 
@@ -274,21 +268,6 @@ func TestLoadAdapter_InvalidFieldNumbersArePerSchemaErrors(t *testing.T) {
 	}
 }
 
-func TestLoadAdapter_FieldNumberOverflowIsTyped(t *testing.T) {
-	if strconv.IntSize < 64 {
-		t.Skip("int cannot exceed int32 on this platform")
-	}
-	bad := testType("Bad", annotation.Message(), []*gen.Field{{
-		Name: "f", Type: &field.TypeInfo{Type: field.TypeString},
-		Annotations: map[string]any{FieldAnnotation: annotation.Field(math.MaxInt32 + 1)},
-	}}, nil)
-	_, err := loadTestAdapter(t, bad).GetMessageDescriptor("Bad")
-	var overflow *FieldNumberOverflowError
-	if !errors.As(err, &overflow) || overflow.Schema != "Bad" || overflow.Field != "f" {
-		t.Fatalf("error = %v, want *FieldNumberOverflowError for Bad.f", err)
-	}
-}
-
 func TestLoadAdapter_TypeOverrideRequiresTypeName(t *testing.T) {
 	bad := testType("Bad", annotation.Message(), []*gen.Field{{
 		Name: "f", Type: &field.TypeInfo{Type: field.TypeString},
@@ -377,9 +356,6 @@ func TestLoadAdapter_InvalidEnumAnnotation(t *testing.T) {
 			_, err = loadTestAdapter(t, node).GetMessageDescriptor("Item")
 			if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), `"status"`) {
 				t.Errorf("error = %v, want it to name status and contain %q", err, tt.want)
-			}
-			if mismatch := tt.name == "value missing"; errors.Is(err, ErrEnumFieldsNotAnnotated) != mismatch {
-				t.Errorf("errors.Is(err, ErrEnumFieldsNotAnnotated) = %v, want %v", !mismatch, mismatch)
 			}
 		})
 	}

@@ -6,7 +6,7 @@ Utilities that streamline using [ent](https://entgo.io) with protobuf. The gener
 go get github.com/go-sphere/entc-extensions@latest
 ```
 
-A program links only the packages it imports. Versions before the merge published each directory as its own module; remove those `require` lines (`entc-extensions/entproto`, `entc-extensions/entconv`, `entc-extensions/entcrud`) from `go.mod`, or Go reports an ambiguous import.
+A program links only the packages it imports. To upgrade from v0.0.6 or earlier, where each directory was a module of its own, follow the steps in [CHANGELOG.md](CHANGELOG.md).
 
 ## Packages
 

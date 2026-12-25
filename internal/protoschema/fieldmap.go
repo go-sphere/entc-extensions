@@ -1,4 +1,4 @@
-package entproto
+package protoschema
 
 import (
 	"cmp"
@@ -39,25 +39,15 @@ func (a *Adapter) FieldMap(schemaName string) (FieldMap, error) {
 }
 
 // FieldMap maps protobuf field names (equal to the ent field or edge names) to
-// their [FieldMappingDescriptor]. Use its methods for sorted, filtered views.
+// their [FieldMappingDescriptor].
 type FieldMap map[string]*FieldMappingDescriptor
 
 // Fields returns the descriptors of all non-edge fields, including the ID,
 // sorted by [FieldMappingDescriptor.PbStructField].
 func (m FieldMap) Fields() []*FieldMappingDescriptor {
-	return m.sorted(func(d *FieldMappingDescriptor) bool { return d.EntField != nil })
-}
-
-// Edges returns the descriptors of all edge fields, sorted by
-// [FieldMappingDescriptor.PbStructField].
-func (m FieldMap) Edges() []*FieldMappingDescriptor {
-	return m.sorted(func(d *FieldMappingDescriptor) bool { return d.EntEdge != nil })
-}
-
-func (m FieldMap) sorted(keep func(*FieldMappingDescriptor) bool) []*FieldMappingDescriptor {
 	var out []*FieldMappingDescriptor
 	for _, d := range m {
-		if keep(d) {
+		if d.EntField != nil {
 			out = append(out, d)
 		}
 	}
@@ -127,17 +117,11 @@ func (d *FieldMappingDescriptor) IsEntEnum() bool {
 		d.PbField.Enum.Desc.Parent() == d.PbField.Desc.Parent()
 }
 
-// IsProto3Optional reports whether the protobuf field is a proto3 optional
-// field, which entproto emits for nillable ent fields.
-func (d *FieldMappingDescriptor) IsProto3Optional() bool {
-	return d.PbField.Desc.HasOptionalKeyword()
-}
-
-// IsProto3OptionalPointer reports whether protoc-gen-go represents this
-// proto3 optional field with a pointer. Optional bytes retain their native
+// IsProto3OptionalPointer reports whether the field is proto3 optional, which it
+// is for a nillable ent field, and a pointer in Go. Optional bytes retain their native
 // []byte representation and use nil for absence.
 func (d *FieldMappingDescriptor) IsProto3OptionalPointer() bool {
-	return d.IsProto3Optional() && d.PbField.Desc.Kind() != protoreflect.BytesKind
+	return d.PbField.Desc.HasOptionalKeyword() && d.PbField.Desc.Kind() != protoreflect.BytesKind
 }
 
 // PbEnumValueConstName returns the name of the Go constant protoc-gen-go

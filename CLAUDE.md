@@ -14,6 +14,7 @@ This repository extends [ent](https://entgo.io) with Protocol Buffers support. I
 | `entproto/annotation` | The annotations that Ent schemas import. The only package that applications link. |
 | `entconv` | Generates bidirectional `ToProto*`/`ToEnt*` converter functions between Ent entities and protobuf messages. |
 | `entcrud` | Generates typed bind helpers between protobuf request structs and Ent mutation builders (e.g. `ent.UserCreate`, `ent.UserUpdateOne`). |
+| `internal/protoschema` | Shared by `entproto` and `entconv`: converts an Ent graph to protobuf descriptors and maps the fields of the two. |
 | `internal/genfile` | Shared by the generators: formats Go source, assigns import names, and writes a directory of generated files. |
 | `testdata` | Drives all three generators end-to-end. Also the place where E2E assertions live. |
 
@@ -59,6 +60,10 @@ make tag-delete TAG=v0.0.1
 
 The module requirements of the generators reach the applications that use `entproto/annotation`, and can raise their dependency versions. Add a dependency only with a good reason; `jhump/protoreflect` was removed because of it.
 
+## Public API
+
+Only what a generator program or an Ent schema needs is exported: the extension and its options, the annotations, `entconv.Options`, `entcrud.BindFiles` and `entcrud/conf`. Everything else belongs in `internal/`. Errors are plain: a generator program prints them, so they name the schema and field and say what to change, and no error type is exported.
+
 ## Architecture
 
 ### Generation pipeline (testdata as reference)
@@ -76,18 +81,21 @@ When debugging a generator change, run only the relevant step from `testdata/` r
 ### entproto
 
 - `extension.go` — `NewExtension` returns the `entc.Extension`; its hook runs after Ent's own codegen and writes one `.proto` file per protobuf package.
-- `print.go` — prints a linked file descriptor as `.proto` source. It covers only what `convert.go` produces.
-- `adapter.go` — `LoadAdapter(graph)` is the public view of the result: descriptors and, through `fieldmap.go`, the mapping between Ent fields and protobuf fields. `entconv` builds on it.
+- `annotation/` — the public schema annotations (`annotation.Message()`, `Field()`, `Enum()`, `Skip()`, ...). Ent schemas, and so application binaries, link this package: it must not import `entgo.io/ent/entc`, and a test enforces that. The data types it shares with `internal/protoschema` are in `internal/annot`.
+
+### internal/protoschema
+
+- `adapter.go` — `LoadAdapter(graph)` holds the result: descriptors and, through `fieldmap.go`, the mapping between Ent fields and protobuf fields.
 - `convert.go`, `enum.go`, `types.go` — translate each `gen.Type` into a `descriptorpb` message.
 - `link.go` — puts the messages into files and links them with `compiler/protogen`, so Go names (`PbStructField`, enum constants) are exactly those of `protoc-gen-go`. Never derive them by hand.
+- `print.go` — prints a linked file descriptor as `.proto` source. It covers only what `convert.go` produces.
 - `annotations.go` — decodes the annotations of a loaded graph.
-- `annotation/` — the public schema annotations (`annotation.Message()`, `Field()`, `Enum()`, `Skip()`, ...). Ent schemas, and so application binaries, link this package: it must not import `entgo.io/ent/entc`, and a test enforces that. The data types it shares with `entproto` are in `internal/annot`.
 - `fix.go` — `FixGraph`, behind `WithAutoFill()`: adds the missing annotations to a graph before conversion. ID → field 1; other fields and edges → deterministic FNV-1a hash-derived numbers. `SkipGen()` schemas stay untouched, and unannotated edges to them are marked `Skip()`.
 
 ### entconv
 
 - Pure code generator (no `entc.Extension` integration). Entry point: `GenerateConverterFile(opts)` in `conv.go`, which loads the Ent graph, parses the `.pb.go` file with `go/ast`, and checks that the two match before writing anything.
-- `field.go` — decides how each field is converted; unsupported pairs fail with `*UnsupportedFieldError`. `converter.tmpl` and `generate.go` render the files.
+- `field.go` — decides how each field is converted; unsupported pairs are an error. `converter.tmpl` and `generate.go` render the files.
 - `idcheck.go` — compares `Options.IDType` with the generated Ent package on disk.
 
 ### entcrud
@@ -95,7 +103,7 @@ When debugging a generator change, run only the relevant step from `testdata/` r
 - Pure code generator, no dependency on `entproto` or `entconv`. It reflects on real types, so its program imports the generated Ent and protobuf packages.
 - Entry point: `entcrud.BindFiles(cfg)` in `bind.go`; the configuration is in `conf/`.
 - `internal/inspect` — type and import information from reflection. `internal/bind` — matches fields with setters and renders the functions.
-- Incompatible field pairs (e.g. `time.Time ← int64`) fail with `*conf.TypeMismatchListError` unless the field has a `conf.WithCustomFieldConverter` or is ignored.
+- Incompatible field pairs (e.g. `time.Time ← int64`) fail generation, all listed in one error, unless the field has a `conf.WithCustomFieldConverter` or is ignored.
 
 ### Generated files
 

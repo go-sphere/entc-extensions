@@ -1,7 +1,8 @@
-package entproto
+package protoschema
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -24,7 +25,7 @@ func (a *Adapter) link(messages []*convertedMessage) error {
 		file.MessageType = append(file.MessageType, msg.desc)
 		for _, ref := range msg.refs {
 			if cause := a.errors[ref.schema]; cause != nil {
-				return &DanglingReferenceError{Schema: msg.schema, Field: ref.member, RefSchema: ref.schema, Cause: cause}
+				return fmt.Errorf("entproto: %s.%s references schema %q which failed to generate: %w", msg.schema, ref.member, ref.schema, cause)
 			}
 			addImport(file, protoFileName(a.packages[ref.schema]))
 		}
@@ -173,4 +174,8 @@ func declareMessage(messages *[]*descriptorpb.DescriptorProto, name string) *des
 	m := &descriptorpb.DescriptorProto{Name: &name}
 	*messages = append(*messages, m)
 	return m
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	return slices.Sorted(maps.Keys(m))
 }

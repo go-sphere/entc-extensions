@@ -1,7 +1,6 @@
 package entcrud_test
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -43,15 +42,7 @@ func ExampleBindFiles_typeMismatch() {
 	cfg := conf.NewFilesConf(dir, "entbind",
 		conf.NewEntity(User{}, UserMessage{}, []any{UserCreate{}}),
 	)
-	err = entcrud.BindFiles(cfg)
-
-	if mismatches, ok := errors.AsType[*conf.TypeMismatchListError](err); ok {
-		for _, item := range mismatches.Items {
-			fmt.Printf("%s.%s: %s <- %s\n", item.Entity, item.Field, item.SourceType, item.TargetType)
-			fmt.Println(item.Suggestion)
-		}
-	}
+	fmt.Println(entcrud.BindFiles(cfg))
 	// Output:
-	// User.Birthday: time.Time <- int64
-	// add conf.WithCustomFieldConverter(user.FieldBirthday, <converter>)
+	// entcrud: field type mismatch on User.Birthday (time.Time <- int64): add conf.WithCustomFieldConverter(user.FieldBirthday, <converter>)
 }

@@ -1,4 +1,7 @@
-package entproto
+// Package protoschema converts an ent graph with entproto annotations into
+// protobuf descriptors, .proto source, and the names that protoc-gen-go gives to
+// the result. entproto and entconv share it.
+package protoschema
 
 import (
 	"errors"
@@ -26,13 +29,13 @@ type Adapter struct {
 }
 
 // LoadAdapter converts every schema in graph into protobuf descriptors without
-// writing files. It reads annotations as they are; call [FixGraph] first to get
-// [WithAutoFill] behavior. It does not modify graph.
+// writing files. It reads annotations as they are; call [FixGraph] first to add
+// missing ones. It does not modify graph.
 //
 // Per-schema conversion failures do not fail LoadAdapter; they are reported
 // later by [Adapter.GetMessageDescriptor] for that schema. LoadAdapter returns an
-// error when descriptors cannot be linked, including a [*DanglingReferenceError]
-// when a converted schema references one that failed.
+// error when descriptors cannot be linked, for example because a converted schema
+// references one that failed.
 func LoadAdapter(graph *gen.Graph) (*Adapter, error) {
 	a := &Adapter{
 		graph:    graph,
@@ -81,9 +84,7 @@ func (a *Adapter) GeneratedFileDescriptors() map[string]protoreflect.FileDescrip
 
 // GetMessageDescriptor returns the protobuf message descriptor for the schema
 // named schemaName (the ent type name, for example "User"). If the schema could
-// not be converted, it returns that conversion error unchanged (for example a
-// [*DuplicateFieldNumberError] or [ErrSchemaSkipped]); an unknown schema name
-// yields a plain error.
+// not be converted, it returns that conversion error, such as [ErrSchemaSkipped].
 func (a *Adapter) GetMessageDescriptor(schemaName string) (protoreflect.MessageDescriptor, error) {
 	msg, err := a.message(schemaName)
 	if err != nil {

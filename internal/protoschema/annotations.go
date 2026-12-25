@@ -1,11 +1,11 @@
-package entproto
+package protoschema
 
 import (
 	"fmt"
 
 	"entgo.io/ent/entc/gen"
 	"entgo.io/ent/schema"
-	"github.com/go-sphere/entc-extensions/entproto/internal/annot"
+	"github.com/go-sphere/entc-extensions/internal/annot"
 	"github.com/go-viper/mapstructure/v2"
 )
 
@@ -27,13 +27,16 @@ func IsSkipGen(node *gen.Type) (bool, error) {
 
 // The functions below decode annotations. ent passes schemas to the generator as
 // JSON, so an annotation is a map there and its Go type only in graphs built by
-// hand. ok is false if there is no annotation; errors are
-// [*InvalidAnnotationError].
+// hand. ok is false if there is no annotation.
+
+func invalidAnnotation(name, location string, cause error) error {
+	return fmt.Errorf("entproto: invalid annotation %q on %s: %w", name, location, cause)
+}
 
 func messageAnnotation(node *gen.Type) (msg annot.Message, ok bool, err error) {
 	ok, err = decodeAnnotation(node.Annotations, MessageAnnotation, &msg)
 	if err != nil {
-		return msg, false, &InvalidAnnotationError{Schema: node.Name, Annotation: MessageAnnotation, Cause: err}
+		return msg, false, invalidAnnotation(MessageAnnotation, node.Name, err)
 	}
 	return msg, ok, nil
 }
@@ -41,7 +44,7 @@ func messageAnnotation(node *gen.Type) (msg annot.Message, ok bool, err error) {
 func fieldAnnotation(node *gen.Type, f *gen.Field) (ann annot.Field, ok bool, err error) {
 	ok, err = decodeAnnotation(f.Annotations, FieldAnnotation, &ann)
 	if err != nil {
-		return ann, false, &InvalidAnnotationError{Schema: node.Name, Field: f.Name, Annotation: FieldAnnotation, Cause: err}
+		return ann, false, invalidAnnotation(FieldAnnotation, node.Name+"."+f.Name, err)
 	}
 	return ann, ok, nil
 }
@@ -49,7 +52,7 @@ func fieldAnnotation(node *gen.Type, f *gen.Field) (ann annot.Field, ok bool, er
 func edgeAnnotation(node *gen.Type, e *gen.Edge) (ann annot.Field, ok bool, err error) {
 	ok, err = decodeAnnotation(e.Annotations, FieldAnnotation, &ann)
 	if err != nil {
-		return ann, false, &InvalidAnnotationError{Schema: node.Name, Edge: e.Name, Annotation: FieldAnnotation, Cause: err}
+		return ann, false, invalidAnnotation(FieldAnnotation, node.Name+"."+e.Name, err)
 	}
 	return ann, ok, nil
 }
@@ -70,7 +73,7 @@ func enumAnnotation(f *gen.Field) (annot.Enum, error) {
 func schemaComment(node *gen.Type) (string, error) {
 	var comment schema.CommentAnnotation
 	if _, err := decodeAnnotation(node.Annotations, comment.Name(), &comment); err != nil {
-		return "", &InvalidAnnotationError{Schema: node.Name, Annotation: comment.Name(), Cause: err}
+		return "", invalidAnnotation(comment.Name(), node.Name, err)
 	}
 	return comment.Text, nil
 }

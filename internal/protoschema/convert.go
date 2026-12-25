@@ -1,14 +1,13 @@
-package entproto
+package protoschema
 
 import (
 	"fmt"
-	"math"
 	"path"
 	"strings"
 
 	"entgo.io/ent/entc/gen"
 	"entgo.io/ent/schema/field"
-	"github.com/go-sphere/entc-extensions/entproto/internal/annot"
+	"github.com/go-sphere/entc-extensions/internal/annot"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
@@ -118,7 +117,7 @@ func (a *Adapter) convertSchema(node *gen.Type) (*convertedMessage, error) {
 	seen := make(map[int32]bool)
 	for _, fd := range msg.desc.Field {
 		if seen[fd.GetNumber()] {
-			return nil, &DuplicateFieldNumberError{Message: node.Name, Number: fd.GetNumber()}
+			return nil, fmt.Errorf("entproto: duplicate field number %d in message %q", fd.GetNumber(), node.Name)
 		}
 		seen[fd.GetNumber()] = true
 	}
@@ -251,9 +250,6 @@ func isJSONSlice(f *gen.Field) bool {
 // checkFieldNumber validates n as the protobuf number of the field or edge
 // (kind) named member in schema and returns it as an int32.
 func checkFieldNumber(schema, kind, member string, n int, isID bool) (int32, error) {
-	if int64(n) > math.MaxInt32 || int64(n) < math.MinInt32 {
-		return 0, &FieldNumberOverflowError{Schema: schema, Field: member, Number: n}
-	}
 	switch {
 	case n == IDFieldNumber && !isID:
 		return 0, fmt.Errorf("entproto: %s %q has number 1 which is reserved for id", kind, member)

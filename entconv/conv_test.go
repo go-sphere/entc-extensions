@@ -1,10 +1,8 @@
 package entconv
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -80,6 +78,18 @@ func assertContains(t *testing.T, code string, wants ...string) {
 	}
 }
 
+func assertErrorContains(t *testing.T, err error, wants ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("no error, want one containing %q", wants)
+	}
+	for _, want := range wants {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
+	}
+}
+
 func TestGenerateConverterFile_Enums(t *testing.T) {
 	code := generateFiles(t, fixtureOptions(t, "enumschema", enumProto))["userprofile.go"]
 	assertContains(t, code,
@@ -99,10 +109,7 @@ func TestGenerateConverterFile_Enums(t *testing.T) {
 func TestGenerateConverterFile_MissingEnumConst(t *testing.T) {
 	proto := strings.Replace(enumProto, "UserProfile_STATE_D ", "UserProfile_STATE_X ", 1)
 	err := GenerateConverterFile(fixtureOptions(t, "enumschema", proto))
-	missing, ok := errors.AsType[*EnumConstMissingError](err)
-	if !ok || missing.Message != "UserProfile" || missing.Field != "State" || missing.Const != "UserProfile_STATE_D" {
-		t.Fatalf("got %v, want a missing UserProfile_STATE_D", err)
-	}
+	assertErrorContains(t, err, "UserProfile_STATE_D", "field State", "message UserProfile")
 }
 
 func TestGenerateConverterFile_ImportNameCollisions(t *testing.T) {
@@ -129,39 +136,27 @@ type User struct {
 func TestGenerateConverterFile_MissingMessages(t *testing.T) {
 	opts := fixtureOptions(t, "schema", messageProto)
 	err := GenerateConverterFile(opts)
-	missing, ok := errors.AsType[*MissingProtoMessagesError](err)
-	if !ok || !slices.Equal(missing.Missing, []string{"Post"}) {
-		t.Fatalf("got %v, want a missing Post", err)
-	}
+	assertErrorContains(t, err, "missing proto messages for ent types: Post")
 
-	opts.MissingProtoPolicy = MissingProtoPolicyWarn
-	var warning error
-	opts.WarningHandler = func(err error) { warning = err }
+	opts.AllowMissingMessages = true
 	files := generateFiles(t, opts)
 	if _, ok := files["user.go"]; !ok || len(files) != 1 {
 		t.Errorf("generated %d files, want only user.go", len(files))
 	}
-	if _, ok := errors.AsType[*MissingProtoMessagesError](warning); !ok {
-		t.Errorf("warning = %v, want a MissingProtoMessagesError", warning)
-	}
 }
 
-func TestGenerateConverterFile_ProtoFieldContract(t *testing.T) {
+func TestGenerateConverterFile_StaleProtoFile(t *testing.T) {
 	for _, tc := range []struct {
 		name, old, new string
-		want           ProtoFieldContractError
+		want           string
 	}{
-		{"missing", "Name     string", "", ProtoFieldContractError{Message: "User", Field: "Name", Expected: "string"}},
-		{"type", "*string", "string", ProtoFieldContractError{Message: "User", Field: "Nickname", Expected: "*string", Actual: "string"}},
+		{"missing", "Name     string", "", "field Name of proto message User has Go type none, expected string"},
+		{"type", "*string", "string", "field Nickname of proto message User has Go type string, expected *string"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := fixtureOptions(t, "schema", strings.Replace(messageProto, tc.old, tc.new, 1))
-			opts.MissingProtoPolicy = MissingProtoPolicyWarn
-			opts.WarningHandler = func(error) {}
-			err := GenerateConverterFile(opts)
-			if got, ok := errors.AsType[*ProtoFieldContractError](err); !ok || *got != tc.want {
-				t.Fatalf("got %v, want %v", err, &tc.want)
-			}
+			opts.AllowMissingMessages = true
+			assertErrorContains(t, GenerateConverterFile(opts), tc.want)
 		})
 	}
 }
@@ -182,19 +177,10 @@ func TestGenerateConverterFile_AutoFill(t *testing.T) {
 func TestGenerateConverterFile_InvalidOptions(t *testing.T) {
 	opts := fixtureOptions(t, "schema", messageProto)
 	opts.OutDir = ""
-	if err, ok := errors.AsType[*RequiredOptionError](GenerateConverterFile(opts)); !ok || err.Field != "OutDir" {
-		t.Errorf("empty OutDir: got %v", err)
-	}
+	assertErrorContains(t, GenerateConverterFile(opts), "OutDir")
 	opts = fixtureOptions(t, "schema", messageProto)
 	opts.IDType = "uint32"
-	if err, ok := errors.AsType[*InvalidIDTypeError](GenerateConverterFile(opts)); !ok || err.Value != "uint32" {
-		t.Errorf("IDType uint32: got %v", err)
-	}
-	opts = fixtureOptions(t, "schema", messageProto)
-	opts.MissingProtoPolicy = "WARN"
-	if err := GenerateConverterFile(opts); err == nil {
-		t.Error("unknown MissingProtoPolicy was accepted")
-	}
+	assertErrorContains(t, GenerateConverterFile(opts), "IDType", "uint32")
 }
 
 func TestParseProtoFile_TopLevelDeclarationsOnly(t *testing.T) {

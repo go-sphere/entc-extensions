@@ -1,9 +1,8 @@
 package tests
 
 import (
-	"errors"
 	"path/filepath"
-	"slices"
+	"strings"
 	"testing"
 
 	"github.com/go-sphere/entc-extensions/entcrud"
@@ -25,16 +24,16 @@ func TestEntcrudReportsEveryTypeMismatch(t *testing.T) {
 			conf.WithCustomFieldConverter(post.FieldStatus, entmap.ToEntPost_Status),
 		),
 	)
-	mismatch, ok := errors.AsType[*conf.TypeMismatchListError](entcrud.BindFiles(cfg))
-	if !ok {
-		t.Fatal("BindFiles did not return a TypeMismatchListError")
+	err := entcrud.BindFiles(cfg)
+	if err == nil {
+		t.Fatal("BindFiles accepted fields with incompatible types")
 	}
-	var fields []string
-	for _, item := range mismatch.Items {
-		fields = append(fields, item.Field)
+	for _, field := range []string{"Post.IPV4", "Post.Visibility"} {
+		if !strings.Contains(err.Error(), field) {
+			t.Errorf("error %q does not name %s", err, field)
+		}
 	}
-	slices.Sort(fields)
-	if want := []string{"IPV4", "Visibility"}; !slices.Equal(fields, want) {
-		t.Errorf("mismatched fields = %v, want %v", fields, want)
+	if strings.Contains(err.Error(), "Post.Status") {
+		t.Errorf("error %q names Post.Status, which has a converter", err)
 	}
 }

@@ -2,7 +2,7 @@ package annotation
 
 import (
 	"entgo.io/ent/schema"
-	"github.com/go-sphere/entc-extensions/entproto/internal/annot"
+	"github.com/go-sphere/entc-extensions/internal/annot"
 )
 
 // Skip annotates an ent field or edge so it is left out of the generated

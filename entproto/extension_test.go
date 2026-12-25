@@ -10,6 +10,7 @@ import (
 	"entgo.io/ent/entc/gen"
 	"entgo.io/ent/schema/field"
 	"github.com/go-sphere/entc-extensions/entproto/annotation"
+	"github.com/go-sphere/entc-extensions/internal/protoschema"
 )
 
 func TestSkippedSchemasWarning(t *testing.T) {
@@ -32,10 +33,10 @@ func TestSkippedSchemasWarning_SortsInput(t *testing.T) {
 func TestGenerate_ReportsFailingSchemaAndWarnsOnlyForUnannotated(t *testing.T) {
 	g := &gen.Graph{
 		Nodes: []*gen.Type{
-			testType("Bad", annotation.Message(), []*gen.Field{{
+			testType("Bad", annotation.Message(), &gen.Field{
 				Name: "blob", Type: &field.TypeInfo{Type: field.TypeJSON, Ident: "map[string]any"},
-				Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
-			}}, nil),
+				Annotations: map[string]any{protoschema.FieldAnnotation: annotation.Field(2)},
+			}),
 		},
 		Config: &gen.Config{Package: "example.com/app/ent", Target: t.TempDir()},
 	}
@@ -44,9 +45,9 @@ func TestGenerate_ReportsFailingSchemaAndWarnsOnlyForUnannotated(t *testing.T) {
 		t.Fatalf("generate error = %v, want it to name schema Bad", err)
 	}
 
-	unannotated := testType("Plain", nil, nil, nil)
+	unannotated := testType("Plain", nil)
 	g = &gen.Graph{
-		Nodes:  []*gen.Type{testType("Hidden", annotation.SkipGen(), nil, nil), unannotated},
+		Nodes:  []*gen.Type{testType("Hidden", annotation.SkipGen()), unannotated},
 		Config: &gen.Config{Package: "example.com/app/ent", Target: t.TempDir()},
 	}
 	stderr := captureStderr(t, func() {
@@ -64,7 +65,7 @@ func TestGenerate_ReportsFailingSchemaAndWarnsOnlyForUnannotated(t *testing.T) {
 func TestGenerate_DeletesStaleProtoFiles(t *testing.T) {
 	dir := t.TempDir()
 	generate := func(pkg string) error {
-		node := testType("User", annotation.Message(annotation.PackageName(pkg)), nil, nil)
+		node := testType("User", annotation.Message(annotation.PackageName(pkg)))
 		g := &gen.Graph{Nodes: []*gen.Type{node}, Config: &gen.Config{Package: "example.com/app/ent"}}
 		return (&Extension{protoDir: dir}).generate(g)
 	}
@@ -91,6 +92,15 @@ func TestGenerate_DeletesStaleProtoFiles(t *testing.T) {
 	}
 	if err := generate("acme.api"); err == nil {
 		t.Error("generate replaced a handwritten .proto file")
+	}
+}
+
+func testType(name string, msg any, fields ...*gen.Field) *gen.Type {
+	return &gen.Type{
+		Name:        name,
+		ID:          &gen.Field{Name: "id", Type: &field.TypeInfo{Type: field.TypeInt64}},
+		Fields:      fields,
+		Annotations: map[string]any{protoschema.MessageAnnotation: msg},
 	}
 }
 

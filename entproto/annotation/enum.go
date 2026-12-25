@@ -2,7 +2,7 @@ package annotation
 
 import (
 	"entgo.io/ent/schema"
-	"github.com/go-sphere/entc-extensions/entproto/internal/annot"
+	"github.com/go-sphere/entc-extensions/internal/annot"
 )
 
 // EnumOption configures the annotation returned by [Enum].

@@ -13,7 +13,6 @@
 //		),
 //	)
 //
-// Fields with incompatible types make BindFiles return a
-// [*TypeMismatchListError] whose items name the field and suggest a
-// [WithCustomFieldConverter] or [WithIgnoreFields] fix.
+// Fields with incompatible types make BindFiles fail, unless they have a
+// [WithCustomFieldConverter] or are left out with [WithIgnoreFields].
 package conf

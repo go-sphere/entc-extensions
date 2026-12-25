@@ -2,7 +2,7 @@ package annotation
 
 import (
 	"entgo.io/ent/schema"
-	"github.com/go-sphere/entc-extensions/entproto/internal/annot"
+	"github.com/go-sphere/entc-extensions/internal/annot"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"

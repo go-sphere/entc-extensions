@@ -1,7 +1,6 @@
-package entproto
+package protoschema
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -33,18 +32,8 @@ func TestFixGraph_InvalidAnnotationReturnsError(t *testing.T) {
 	}
 
 	err := FixGraph(g)
-	if err == nil {
-		t.Fatal("expected invalid annotation error")
-	}
-	if !errors.Is(err, ErrInvalidAnnotation) {
-		t.Fatalf("expected ErrInvalidAnnotation, got %v", err)
-	}
-	var invalid *InvalidAnnotationError
-	if !errors.As(err, &invalid) {
-		t.Fatalf("expected *InvalidAnnotationError, got %T", err)
-	}
-	if invalid.Schema != "User" || invalid.Field != "name" {
-		t.Fatalf("invalid annotation location = %s.%s", invalid.Schema, invalid.Field)
+	if err == nil || !strings.Contains(err.Error(), `invalid annotation "ProtoField" on User.name`) {
+		t.Fatalf("error = %v, want an invalid annotation on User.name", err)
 	}
 }
 
@@ -130,18 +119,8 @@ func TestAdapter_DuplicateFieldNumberReturnsError(t *testing.T) {
 		Annotations: map[string]any{MessageAnnotation: annotation.Message()},
 	}
 	_, err := loadTestAdapter(t, node).GetMessageDescriptor("User")
-	if err == nil {
-		t.Fatal("expected duplicate field number error")
-	}
-	if !errors.Is(err, ErrDuplicateFieldNumber) {
-		t.Fatalf("expected ErrDuplicateFieldNumber, got %v", err)
-	}
-	var duplicate *DuplicateFieldNumberError
-	if !errors.As(err, &duplicate) {
-		t.Fatalf("expected *DuplicateFieldNumberError, got %T", err)
-	}
-	if duplicate.Number != 2 {
-		t.Fatalf("duplicate number = %d, want 2", duplicate.Number)
+	if err == nil || !strings.Contains(err.Error(), "duplicate field number 2") {
+		t.Fatalf("error = %v, want a duplicate field number 2", err)
 	}
 }
 
@@ -202,18 +181,8 @@ func TestLoadAdapter_FailedSchemaReferencedByEdgeReturnsRootCause(t *testing.T) 
 	}
 
 	_, err := LoadAdapter(g)
-	if err == nil {
-		t.Fatal("expected LoadAdapter to fail when a referenced schema failed to parse")
-	}
-	var dangling *DanglingReferenceError
-	if !errors.As(err, &dangling) {
-		t.Fatalf("expected *DanglingReferenceError, got %T (%v)", err, err)
-	}
-	if dangling.Schema != "Post" || dangling.Field != "author" || dangling.RefSchema != "User" {
-		t.Fatalf("dangling reference = %s.%s -> %s, want Post.author -> User", dangling.Schema, dangling.Field, dangling.RefSchema)
-	}
-	if !strings.Contains(dangling.Error(), "profile") && !strings.Contains(err.Error(), "unsupported") {
-		t.Fatalf("expected root cause mentioning User.profile unsupported type in error, got: %v", err)
+	if err == nil || !strings.Contains(err.Error(), `Post.author references schema "User"`) || !strings.Contains(err.Error(), "profile") {
+		t.Fatalf("error = %v, want it to name Post.author, User and the cause User.profile", err)
 	}
 }
 
@@ -323,7 +292,7 @@ func TestFixGraphAndLoadAdapter_SchemasWithoutIDField(t *testing.T) {
 	}
 }
 
-func TestFixGraph_InvalidMessageAnnotationReturnsInvalidAnnotationError(t *testing.T) {
+func TestFixGraph_InvalidMessageAnnotation(t *testing.T) {
 	t.Run("node", func(t *testing.T) {
 		g := &gen.Graph{
 			Nodes: []*gen.Type{
@@ -334,15 +303,8 @@ func TestFixGraph_InvalidMessageAnnotationReturnsInvalidAnnotationError(t *testi
 			},
 		}
 		err := FixGraph(g)
-		if !errors.Is(err, ErrInvalidAnnotation) {
-			t.Fatalf("expected ErrInvalidAnnotation, got %v", err)
-		}
-		var invalid *InvalidAnnotationError
-		if !errors.As(err, &invalid) {
-			t.Fatalf("expected *InvalidAnnotationError, got %T", err)
-		}
-		if invalid.Schema != "User" || invalid.Annotation != MessageAnnotation || invalid.Field != "" || invalid.Edge != "" {
-			t.Fatalf("unexpected InvalidAnnotationError: %+v", invalid)
+		if err == nil || !strings.Contains(err.Error(), `invalid annotation "ProtoMessage" on User`) {
+			t.Fatalf("error = %v, want an invalid annotation on User", err)
 		}
 	})
 
@@ -357,15 +319,8 @@ func TestFixGraph_InvalidMessageAnnotationReturnsInvalidAnnotationError(t *testi
 		}
 		g := &gen.Graph{Nodes: []*gen.Type{user, target}}
 		err := FixGraph(g)
-		if !errors.Is(err, ErrInvalidAnnotation) {
-			t.Fatalf("expected ErrInvalidAnnotation, got %v", err)
-		}
-		var invalid *InvalidAnnotationError
-		if !errors.As(err, &invalid) {
-			t.Fatalf("expected *InvalidAnnotationError, got %T", err)
-		}
-		if invalid.Schema != "Target" || invalid.Annotation != MessageAnnotation {
-			t.Fatalf("unexpected InvalidAnnotationError: %+v", invalid)
+		if err == nil || !strings.Contains(err.Error(), `invalid annotation "ProtoMessage" on Target`) {
+			t.Fatalf("error = %v, want an invalid annotation on Target", err)
 		}
 	})
 }

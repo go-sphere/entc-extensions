@@ -1,21 +1,15 @@
-package entproto
+package protoschema
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"entgo.io/ent/entc/gen"
-	"github.com/go-sphere/entc-extensions/entproto/internal/annot"
+	"github.com/go-sphere/entc-extensions/internal/annot"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 )
-
-// ErrEnumFieldsNotAnnotated matches, with errors.Is, the error reported when an
-// annotation.Enum does not list exactly as many values as the ent enum field
-// defines.
-var ErrEnumFieldsNotAnnotated = errors.New("entproto: all enum values must be numbered by annotation.Enum")
 
 var (
 	snake  = gen.Funcs["snake"].(func(string) string)
@@ -33,8 +27,8 @@ func enumDescriptor(f *gen.Field) (*descriptorpb.EnumDescriptorProto, error) {
 		return nil, err
 	}
 	if len(ann.Options) != len(f.Enums) {
-		return nil, fmt.Errorf("%w: field %q has %d values, the annotation lists %d",
-			ErrEnumFieldsNotAnnotated, f.Name, len(f.Enums), len(ann.Options))
+		return nil, fmt.Errorf("entproto: all enum values must be numbered by annotation.Enum: field %q has %d values, the annotation lists %d",
+			f.Name, len(f.Enums), len(ann.Options))
 	}
 
 	enum := &descriptorpb.EnumDescriptorProto{Name: proto.String(pascal(f.Name))}

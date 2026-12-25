@@ -1,4 +1,4 @@
-package entproto
+package protoschema
 
 import (
 	"fmt"
@@ -8,20 +8,16 @@ import (
 	"github.com/go-sphere/entc-extensions/entproto/annotation"
 )
 
-// FixGraph adds missing entproto annotations to g in place; it is what
-// [WithAutoFill] runs before generation. For every schema without a annotation.Message
-// annotation it adds one. For every schema whose Message annotation has
-// Generate=true (that is, not annotation.SkipGen) it then numbers each member that has
-// neither a annotation.Field nor a annotation.Skip annotation: the ID gets [IDFieldNumber], and
-// other fields and edges get a number in the valid protobuf range derived from
-// a stable hash of the schema name, member kind, and member name, so numbers do
-// not change when members are added, removed, or reordered. Unannotated edges
-// to a schema marked with annotation.SkipGen get annotation.Skip instead of a number. Views and
-// edge schemas with a composite ID have no ID field to number.
+// FixGraph adds missing entproto annotations to g in place. Every schema without
+// annotation.Message gets one. In every schema that is not marked with
+// annotation.SkipGen, the ID gets [IDFieldNumber], and each other field or edge
+// without annotation.Field or annotation.Skip gets a number derived from a
+// stable hash of the schema name, member kind, and member name, so numbers do
+// not change when members are added, removed, or reordered. Unannotated edges to
+// a schema marked with annotation.SkipGen get annotation.Skip instead.
 //
-// FixGraph stops at the first schema it cannot fix and returns an error: an
-// [*InvalidAnnotationError] for an undecodable Field or Message annotation, or
-// an error when a derived number (or 1 for the ID) is already in use. Schemas
+// FixGraph stops at the first schema it cannot fix: one with an annotation it
+// cannot decode, or where a number it derived is already in use. Schemas
 // processed before the failure stay modified.
 func FixGraph(g *gen.Graph) error {
 	for _, node := range g.Nodes {

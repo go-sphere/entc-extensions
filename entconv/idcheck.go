@@ -41,7 +41,8 @@ func checkIDTypes(graph *gen.Graph, schemaDir, entPackage string) error {
 		}
 		expected, actual := node.ID.Type.String(), idTypes[node.Name]
 		if actual != "" && unqualified(actual) != unqualified(expected) {
-			return &IDTypeMismatchError{Entity: node.Name, ExpectedType: expected, ActualType: actual}
+			return fmt.Errorf("entconv: ent type %s has an ID of Go type %s, but the converter would be generated for %s; set the IDType option to match",
+				node.Name, actual, expected)
 		}
 	}
 	return nil

@@ -1,4 +1,4 @@
-package entproto
+package protoschema
 
 import (
 	"testing"

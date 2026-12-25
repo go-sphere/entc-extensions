@@ -1,14 +1,15 @@
 package entconv
 
 import (
+	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
 
 	"entgo.io/ent/entc/gen"
 	"entgo.io/ent/schema/field"
-	"github.com/go-sphere/entc-extensions/entproto"
 	"github.com/go-sphere/entc-extensions/internal/genfile"
+	"github.com/go-sphere/entc-extensions/internal/protoschema"
 )
 
 // fieldConverter converts one field between the ent struct e and the protobuf
@@ -79,7 +80,7 @@ type enumValue struct{ Ent, Pb string }
 
 // newFieldConverter returns the converter for d, a field of node, adding the
 // packages it refers to to imports.
-func newFieldConverter(node *gen.Type, d *entproto.FieldMappingDescriptor, pkgs *packages, imports *genfile.Imports) (*fieldConverter, error) {
+func newFieldConverter(node *gen.Type, d *protoschema.FieldMappingDescriptor, pkgs *packages, imports *genfile.Imports) (*fieldConverter, error) {
 	f := d.EntField
 	c := &fieldConverter{
 		EntField:  f.StructField(),
@@ -97,7 +98,8 @@ func newFieldConverter(node *gen.Type, d *entproto.FieldMappingDescriptor, pkgs 
 	if c.PbPtr {
 		pbType = pbType[1:]
 	}
-	unsupported := &UnsupportedFieldError{Entity: node.Name, Field: f.Name, EntType: entType, ProtoType: pbType}
+	unsupported := fmt.Errorf("entconv: cannot convert between ent field %s.%s of Go type %s and protobuf type %s;"+
+		" change one of the types or annotate the field with annotation.Skip", node.Name, f.Name, entType, pbType)
 
 	switch {
 	case c.PbPtr && !c.EntPtr: // nillable field with a pointer GoType
@@ -200,7 +202,7 @@ func hasKind(f *gen.Field, kind reflect.Kind) bool {
 	return !f.HasGoType() || f.Type.RType.Kind == kind
 }
 
-func newEnumConverter(node *gen.Type, d *entproto.FieldMappingDescriptor, pkgs *packages, imports *genfile.Imports) (*enumConverter, error) {
+func newEnumConverter(node *gen.Type, d *protoschema.FieldMappingDescriptor, pkgs *packages, imports *genfile.Imports) (*enumConverter, error) {
 	f := d.EntField
 	pbName := d.PbField.Enum.GoIdent.GoName
 	c := &enumConverter{Name: pbName, Label: node.Name + "." + f.Name, PbType: pkgs.pb + "." + pbName}

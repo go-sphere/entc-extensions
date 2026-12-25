@@ -50,8 +50,7 @@
 //
 // ToProtoT leaves out fields marked Sensitive; ToEntT converts them. Edges are not
 // converted. Fields of other types, such as those that implement driver.Valuer,
-// fail generation with [*UnsupportedFieldError] unless
-// they are annotated with annotation.Skip.
+// fail generation unless they are annotated with annotation.Skip.
 //
 // # Requirements
 //
@@ -61,7 +60,7 @@
 //   - [Options.ProtoFile] must declare the message structs and enum constants of
 //     all schemas. It is parsed, not type-checked. For a schema with several
 //     protobuf packages, run the generator once per package, with
-//     [MissingProtoPolicyWarn] and a separate [Options.OutDir].
+//     [Options.AllowMissingMessages] and a separate [Options.OutDir].
 //   - The generated code needs Go 1.26.
 //
 // # Related packages

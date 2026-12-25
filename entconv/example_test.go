@@ -1,7 +1,6 @@
 package entconv_test
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -38,15 +37,4 @@ func ExampleGenerateConverterFile() {
 	// Output:
 	// post.go
 	// user.go
-}
-
-// This example shows how to tell an option error apart from other failures.
-func ExampleGenerateConverterFile_requiredOption() {
-	opts := entconv.DefaultOptions()
-	opts.ProtoFile = ""
-	err := entconv.GenerateConverterFile(opts)
-	if required, ok := errors.AsType[*entconv.RequiredOptionError](err); ok {
-		fmt.Println("missing option:", required.Field)
-	}
-	// Output: missing option: ProtoFile
 }

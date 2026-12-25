@@ -1,7 +1,6 @@
 package entconv
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,10 +38,7 @@ func TestCheckIDTypes(t *testing.T) {
 		t.Errorf("matching ID types: %v", err)
 	}
 	err := checkIDTypes(graph("User", "Post"), schemaDir, "example.com/proj/ent")
-	want := IDTypeMismatchError{Entity: "Post", ExpectedType: "int64", ActualType: "int"}
-	if got, ok := errors.AsType[*IDTypeMismatchError](err); !ok || *got != want {
-		t.Errorf("got %v, want %v", err, &want)
-	}
+	assertErrorContains(t, err, "Post", "type int,", "for int64;")
 	for _, pkg := range []string{"example.com/proj/missing", "example.com/project/ent"} {
 		if err := checkIDTypes(graph("Post"), schemaDir, pkg); err != nil {
 			t.Errorf("package %s: %v", pkg, err)

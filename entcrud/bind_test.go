@@ -66,9 +66,9 @@ func TestBindFiles_FailureLeavesOutputAlone(t *testing.T) {
 		conf.NewEntity(HostLinux{}, badTarget{}, []any{nameCreate{}, nameCreate{}}),
 		conf.NewEntity(LoadTest{}, badTarget{}, []any{nameCreate{}}),
 	))
-	list, ok := errors.AsType[*conf.TypeMismatchListError](err)
+	list, ok := errors.AsType[*bind.TypeMismatchListError](err)
 	if !ok {
-		t.Fatalf("error = %v, want *conf.TypeMismatchListError", err)
+		t.Fatalf("error = %v, want *bind.TypeMismatchListError", err)
 	}
 	if len(list.Items) != 2 || list.Items[0].Entity != "HostLinux" || list.Items[1].Entity != "LoadTest" {
 		t.Errorf("items = %+v, want one for each entity", list.Items)

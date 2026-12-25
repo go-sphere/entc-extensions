@@ -80,6 +80,5 @@
 // [github.com/go-sphere/entc-extensions/entconv] generates ent <-> protobuf
 // converter functions from the compiled .pb.go output, and
 // [github.com/go-sphere/entc-extensions/entcrud] generates helpers that copy
-// protobuf request messages into ent create/update builders. For lower-level
-// access to the descriptors without writing files, use [LoadAdapter].
+// protobuf request messages into ent create/update builders.
 package entproto

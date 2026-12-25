@@ -50,7 +50,7 @@ func main() {
 
 ## Type Mismatches
 
-Values are converted with a Go conversion when the types differ but are convertible. For other pairs, such as `time.Time` and `int64`, `BindFiles` fails with a `*conf.TypeMismatchListError` that lists every such field of every entity. Give each one a custom converter or ignore it with `conf.WithIgnoreFields`.
+Values are converted with a Go conversion when the types differ but are convertible. For other pairs, such as `time.Time` and `int64`, `BindFiles` fails and lists every such field of every entity. Give each one a custom converter or ignore it with `conf.WithIgnoreFields`.
 
 ## Custom Field Converter
 

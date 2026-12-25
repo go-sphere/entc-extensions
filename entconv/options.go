@@ -21,7 +21,7 @@ type Options struct {
 	// IDType is the Go type of ent ID fields: "int", "int64", "uint",
 	// "uint64", or "string"; empty means "int64". It must match the
 	// gen.Config.IDType used for ent code generation. When the generated ent
-	// package is found on disk, a mismatch fails with [*IDTypeMismatchError].
+	// package is found on disk, a mismatch is an error.
 	IDType string
 	// ProtoFile is the path of the .pb.go file that declares the protobuf
 	// message structs and enum constants. Required.
@@ -34,32 +34,14 @@ type Options struct {
 	ConvPackage string
 	// OutDir is the directory of the generated converter code. Required.
 	OutDir string
-	// MissingProtoPolicy decides what happens when an ent schema has no
-	// message of the same name in ProtoFile. Empty means
-	// [MissingProtoPolicyStrict].
-	MissingProtoPolicy MissingProtoPolicy
-	// WarningHandler receives the [*MissingProtoMessagesError] under
-	// [MissingProtoPolicyWarn]. Nil means the warning is printed to standard
-	// error.
-	WarningHandler func(error)
-	// AutoFill runs [entproto.FixGraph] on the loaded ent graph. Set it if the
-	// .proto files are generated with [entproto.WithAutoFill].
+	// AllowMissingMessages leaves out ent schemas that have no message of the
+	// same name in ProtoFile and lists them on standard error. By default they
+	// fail generation.
+	AllowMissingMessages bool
+	// AutoFill must be set if the .proto files are generated with
+	// entproto.WithAutoFill.
 	AutoFill bool
 }
-
-// MissingProtoPolicy selects how generation treats ent schemas without a
-// matching protobuf message; see [Options.MissingProtoPolicy].
-type MissingProtoPolicy string
-
-const (
-	// MissingProtoPolicyStrict fails generation with a
-	// [*MissingProtoMessagesError]. It is the default.
-	MissingProtoPolicyStrict MissingProtoPolicy = "strict"
-	// MissingProtoPolicyWarn reports the [*MissingProtoMessagesError] through
-	// [Options.WarningHandler] and generates converters for the matched
-	// schemas only.
-	MissingProtoPolicyWarn MissingProtoPolicy = "warn"
-)
 
 // DefaultOptions returns a new Options for the go-sphere scaffold layout,
 // relative to the working directory and the main module path M of the running
@@ -72,7 +54,6 @@ const (
 //	ProtoPackagePath:   M + "/api/entpb"
 //	ConvPackage:        "entmap"
 //	OutDir:             "./internal/pkg/render/entmap"
-//	MissingProtoPolicy: MissingProtoPolicyStrict
 //
 // The module-derived paths are correct when the generator is a main package of
 // the same module, run with go run from the module root.
@@ -82,14 +63,13 @@ func DefaultOptions() *Options {
 		modulePath = info.Main.Path
 	}
 	return &Options{
-		SchemaPath:         "./internal/pkg/database/schema",
-		EntPackagePath:     path.Join(modulePath, "internal/pkg/database/ent"),
-		IDType:             "int64",
-		ProtoFile:          "./api/entpb/entpb.pb.go",
-		ProtoPackagePath:   path.Join(modulePath, "api/entpb"),
-		ConvPackage:        "entmap",
-		OutDir:             "./internal/pkg/render/entmap",
-		MissingProtoPolicy: MissingProtoPolicyStrict,
+		SchemaPath:       "./internal/pkg/database/schema",
+		EntPackagePath:   path.Join(modulePath, "internal/pkg/database/ent"),
+		IDType:           "int64",
+		ProtoFile:        "./api/entpb/entpb.pb.go",
+		ProtoPackagePath: path.Join(modulePath, "api/entpb"),
+		ConvPackage:      "entmap",
+		OutDir:           "./internal/pkg/render/entmap",
 	}
 }
 
@@ -112,16 +92,11 @@ func (o *Options) validate() error {
 		{"OutDir", o.OutDir},
 	} {
 		if required.value == "" {
-			return &RequiredOptionError{Field: required.name}
+			return fmt.Errorf("entconv: required option %s is empty", required.name)
 		}
 	}
 	if _, ok := idTypes[o.IDType]; !ok {
-		return &InvalidIDTypeError{Value: o.IDType}
+		return fmt.Errorf("entconv: unsupported IDType %q; valid values are int, int64, uint, uint64, and string", o.IDType)
 	}
-	switch o.MissingProtoPolicy {
-	case "", MissingProtoPolicyStrict, MissingProtoPolicyWarn:
-		return nil
-	default:
-		return fmt.Errorf("entconv: invalid MissingProtoPolicy %q", o.MissingProtoPolicy)
-	}
+	return nil
 }
