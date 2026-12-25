@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/token"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"text/template"
@@ -243,6 +244,8 @@ func buildFieldContext(
 	targetFieldIsPtr := targetField.Type.Kind() == reflect.Pointer
 	setterArgIsPtr := setterArgType.Kind() == reflect.Pointer
 	derefTargetPtr := targetFieldIsPtr && !setterArgIsPtr
+	targetIsSlice := targetField.Type.Kind() == reflect.Slice
+	optionalBytes := targetIsSlice && isProto3Optional(targetField)
 
 	field := fieldContext{
 		FieldKeyPath: table + ".Field" + sourceField.Name,
@@ -259,7 +262,11 @@ func buildFieldContext(
 		CanSettNillable:  hasSettNillable,
 		CanClearOnNil:    hasClearOnNil,
 		TargetFieldIsPtr: targetFieldIsPtr,
+		TargetIsSlice:    targetIsSlice,
 		DerefTargetPtr:   derefTargetPtr,
+
+		RequireNonZero: optionalBytes || sourceField.Name == "ID",
+		NilToEmpty:     targetIsSlice && !optionalBytes && setterArgType.Kind() == reflect.Slice,
 	}
 
 	if derefTargetPtr {
@@ -311,6 +318,13 @@ func setterArgPkgAlias(arg reflect.Type, resolver *inspect.ImportResolver) strin
 		return ""
 	}
 	return resolver.AliasFor(arg.PkgPath(), "")
+}
+
+// isProto3Optional reports whether protoc-gen-go generated f for a proto3
+// optional field. Optional bytes are a plain []byte, so only the tag tells an
+// absent value (nil) from an empty one.
+func isProto3Optional(f reflect.StructField) bool {
+	return slices.Contains(strings.Split(f.Tag.Get("protobuf"), ","), "oneof")
 }
 
 func isIntegerKind(k reflect.Kind) bool {
@@ -399,8 +413,16 @@ type fieldContext struct {
 	CanClearOnNil   bool
 
 	TargetFieldIsPtr       bool
+	TargetIsSlice          bool
 	DerefTargetPtr         bool
 	TargetSourceIsSomeType bool
+
+	// RequireNonZero never sets a zero target value, whatever the options say:
+	// it means "absent" for optional bytes, and would override ent's ID default.
+	RequireNonZero bool
+	// NilToEmpty sets an empty slice for a nil target, because ent stores a nil
+	// slice as NULL or JSON null.
+	NilToEmpty bool
 
 	HasCustomConverter      bool
 	CustomConverter         inspect.FuncInfo

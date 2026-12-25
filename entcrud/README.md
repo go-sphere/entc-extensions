@@ -78,6 +78,19 @@ Example:
 conf.WithCustomFieldConverter(user.FieldBirthday, conv.ToEntUserBirthday)
 ```
 
+## Empty Values
+
+| Protobuf value | Default | With an option |
+|---|---|---|
+| Zero scalar | set | `IgnoreSetZeroField`: skipped |
+| Nil `bytes` / `repeated` | set to an empty, non-nil slice | `IgnoreSetZeroField`: skipped; `ClearOnNilField`: cleared |
+| Absent proto3 `optional`, including `optional bytes` | skipped | `ClearOnNilField`: cleared |
+| Zero ID | skipped, so the Ent default applies | call `SetID` on the returned builder to force it |
+
+`ClearOnNilField` needs a `ClearXxx` method on the builder, which Ent generates
+for optional fields on update builders. A field with a custom converter passes
+the converter's result to Ent unchanged.
+
 ## Output
 
 `BindFiles` generates:

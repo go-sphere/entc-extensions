@@ -39,7 +39,7 @@ func CreateUser(source *ent.UserCreate, target *entpb.User, options ...Option) *
 	}
 	if option.CanSetField(user.FieldAvatar) {
 		if option.CanSetZero(user.FieldAvatar) || target.Avatar != nil {
-			source.SetAvatar(target.Avatar)
+			source.SetAvatar(emptyIfNil(target.Avatar))
 		}
 	}
 	if option.CanSetField(user.FieldStatus) {
@@ -74,19 +74,19 @@ func CreateUser(source *ent.UserCreate, target *entpb.User, options ...Option) *
 	}
 	if option.CanSetField(user.FieldTags) {
 		if option.CanSetZero(user.FieldTags) || target.Tags != nil {
-			source.SetTags(target.Tags)
+			source.SetTags(emptyIfNil(target.Tags))
 		}
 	}
 	if option.CanSetField(user.FieldPoints) {
 		if option.CanSetZero(user.FieldPoints) || target.Points != nil {
-			source.SetPoints(target.Points)
+			source.SetPoints(emptyIfNil(target.Points))
 		}
 	}
 	if option.CanSetField(user.FieldOptionalNote) {
 		source.SetNillableOptionalNote(target.OptionalNote)
 	}
 	if option.CanSetField(user.FieldOptionalBlob) {
-		if option.CanSetZero(user.FieldOptionalBlob) || target.OptionalBlob != nil {
+		if target.OptionalBlob != nil {
 			source.SetOptionalBlob(target.OptionalBlob)
 		}
 	}
@@ -118,7 +118,7 @@ func CreateUser(source *ent.UserCreate, target *entpb.User, options ...Option) *
 	}
 	if option.CanSetField(user.FieldTimestamps) {
 		if option.CanSetZero(user.FieldTimestamps) || target.Timestamps != nil {
-			source.SetTimestamps(target.Timestamps)
+			source.SetTimestamps(emptyIfNil(target.Timestamps))
 		}
 	}
 	if option.CanSetField(user.FieldNullMarker) {
@@ -161,7 +161,7 @@ func UpdateOneUser(source *ent.UserUpdateOne, target *entpb.User, options ...Opt
 	}
 	if option.CanSetField(user.FieldAvatar) {
 		if option.CanSetZero(user.FieldAvatar) || target.Avatar != nil {
-			source.SetAvatar(target.Avatar)
+			source.SetAvatar(emptyIfNil(target.Avatar))
 		}
 	}
 	if option.CanSetField(user.FieldStatus) {
@@ -196,12 +196,12 @@ func UpdateOneUser(source *ent.UserUpdateOne, target *entpb.User, options ...Opt
 	}
 	if option.CanSetField(user.FieldTags) {
 		if option.CanSetZero(user.FieldTags) || target.Tags != nil {
-			source.SetTags(target.Tags)
+			source.SetTags(emptyIfNil(target.Tags))
 		}
 	}
 	if option.CanSetField(user.FieldPoints) {
 		if option.CanSetZero(user.FieldPoints) || target.Points != nil {
-			source.SetPoints(target.Points)
+			source.SetPoints(emptyIfNil(target.Points))
 		}
 	}
 	if option.CanSetField(user.FieldOptionalNote) {
@@ -212,7 +212,9 @@ func UpdateOneUser(source *ent.UserUpdateOne, target *entpb.User, options ...Opt
 		}
 	}
 	if option.CanSetField(user.FieldOptionalBlob) {
-		if option.CanSetZero(user.FieldOptionalBlob) || target.OptionalBlob != nil {
+		if target.OptionalBlob == nil && option.ClearOnNil(user.FieldOptionalBlob) {
+			source.ClearOptionalBlob()
+		} else if target.OptionalBlob != nil {
 			source.SetOptionalBlob(target.OptionalBlob)
 		}
 	}
@@ -256,7 +258,7 @@ func UpdateOneUser(source *ent.UserUpdateOne, target *entpb.User, options ...Opt
 	}
 	if option.CanSetField(user.FieldTimestamps) {
 		if option.CanSetZero(user.FieldTimestamps) || target.Timestamps != nil {
-			source.SetTimestamps(target.Timestamps)
+			source.SetTimestamps(emptyIfNil(target.Timestamps))
 		}
 	}
 	if option.CanSetField(user.FieldNullMarker) {

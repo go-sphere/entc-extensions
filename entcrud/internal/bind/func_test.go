@@ -533,3 +533,80 @@ func TestGenBindFunc_AcronymAndDigitFieldsViaTags(t *testing.T) {
 		}
 	}
 }
+
+type sliceSource struct {
+	ID   int64
+	Tags []string
+	Blob []byte
+}
+
+type sliceTarget struct {
+	ID   int64
+	Tags []string
+	Blob []byte `protobuf:"bytes,3,opt,name=blob,proto3,oneof" json:"blob,omitempty"`
+}
+
+type sliceAction struct{}
+
+func (sliceAction) SetID(int64)      {}
+func (sliceAction) SetTags([]string) {}
+func (sliceAction) ClearTags()       {}
+func (sliceAction) SetBlob([]byte)   {}
+func (sliceAction) ClearBlob()       {}
+
+func ConvertBlob(v []byte) []byte { return v }
+
+func TestGenBindFunc_NilSlices(t *testing.T) {
+	const clearBlob = `if target.Blob == nil && option.ClearOnNil(slicesource.FieldBlob) {
+			source.ClearBlob()
+		} else if target.Blob != nil {
+			source.SetBlob(`
+	tests := []struct {
+		name string
+		opts []conf.Option
+		want []string
+	}{
+		{
+			name: "direct",
+			want: []string{
+				clearBlob + "target.Blob)",
+				`if target.Tags == nil && option.ClearOnNil(slicesource.FieldTags) {
+			source.ClearTags()
+		} else if option.CanSetZero(slicesource.FieldTags) || target.Tags != nil {
+			source.SetTags(emptyIfNil(target.Tags))`,
+			},
+		},
+		{
+			name: "custom converter",
+			opts: []conf.Option{conf.WithCustomFieldConverter("blob", ConvertBlob)},
+			want: []string{clearBlob + "bind.ConvertBlob(target.Blob))"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entity := conf.NewEntity(sliceSource{}, sliceTarget{}, []any{sliceAction{}}, tt.opts...)
+			code, err := GenBindFunc(sliceAction{}, entity, entity.CustomFieldConverters, true)
+			if err != nil {
+				t.Fatalf("GenBindFunc failed: %v", err)
+			}
+			formatted, err := format.Source([]byte("package bind\n" + code))
+			if err != nil {
+				t.Fatalf("generated code does not parse: %v\n%s", err, code)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(string(formatted), want) {
+					t.Errorf("generated code is missing:\n%s\ngot:\n%s", want, formatted)
+				}
+			}
+		})
+	}
+}
+
+func TestEmptyIfNil(t *testing.T) {
+	if got := emptyIfNil([]string(nil)); got == nil || len(got) != 0 {
+		t.Errorf("emptyIfNil(nil) = %#v, want empty non-nil slice", got)
+	}
+	if got := emptyIfNil([]string{"a"}); len(got) != 1 || got[0] != "a" {
+		t.Errorf("emptyIfNil([a]) = %#v, want it unchanged", got)
+	}
+}

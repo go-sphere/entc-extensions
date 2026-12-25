@@ -25,6 +25,8 @@ type Option func(*Options)
 
 // IgnoreSetZeroField creates an option that prevents setting zero values for specified fields.
 // Fields marked with this option will not be set if they contain zero values.
+// Without it a zero value is set, and a nil bytes or repeated field is set to an
+// empty slice. A zero ID and an absent optional field are never set.
 func IgnoreSetZeroField(fields ...string) Option {
 	return func(o *Options) {
 		if o.ignoreSetZeroFields == nil {
@@ -38,6 +40,8 @@ func IgnoreSetZeroField(fields ...string) Option {
 
 // ClearOnNilField creates an option that clears fields when nil values are encountered.
 // This is useful for properly handling nullable fields in data binding operations.
+// It applies to optional, message, bytes, and repeated fields whose ent builder
+// can clear them.
 func ClearOnNilField(fields ...string) Option {
 	return func(o *Options) {
 		if o.clearOnNilFields == nil {
@@ -114,4 +118,12 @@ func (o *Options) CanSetField(field string) bool {
 	}
 	_, ok := o.ignoreFields[field]
 	return !ok
+}
+
+// emptyIfNil returns s, or an empty non-nil slice when s is nil.
+func emptyIfNil[S ~[]E, E any](s S) S {
+	if s == nil {
+		return S{}
+	}
+	return s
 }

@@ -37,7 +37,10 @@ func {{.FuncName}}(source *{{.SourcePkgName}}.{{.ActionName}}, target *{{.Target
 					{{- end}}
 				{{- end}}
 			{{- else}}
-				if option.CanSetZero({{.FieldKeyPath}}) || {{GenNotZeroCheck "target" .TargetField}} {
+				{{- if and .TargetIsSlice .CanClearOnNil}}
+					if target.{{.TargetField.Name}} == nil && option.ClearOnNil({{.FieldKeyPath}}) {
+						source.{{.ClearOnNilFuncName}}()
+					} else {{end}}if {{if not .RequireNonZero}}option.CanSetZero({{.FieldKeyPath}}) || {{end}}{{GenNotZeroCheck "target" .TargetField}} {
 					source.{{.SetterFuncName}}({{.CustomConverter.Package}}.{{.CustomConverter.Name}}(target.{{.TargetField.Name}}))
 				}
 			{{- end}}
@@ -89,19 +92,18 @@ func {{.FuncName}}(source *{{.SourcePkgName}}.{{.ActionName}}, target *{{.Target
 					}
 				{{- end}}
 			{{- end}}
-		{{- else if and .TargetFieldIsPtr .CanClearOnNil}}
-			if target.{{.TargetField.Name}} == nil && option.ClearOnNil({{.FieldKeyPath}}) {
-				source.{{.ClearOnNilFuncName}}()
-			} else if option.CanSetZero({{.FieldKeyPath}}) || {{GenNotZeroCheck "target" .TargetField}} {
-				{{- if .TargetSourceIsSomeType}}
-					source.{{.SetterFuncName}}(target.{{.TargetField.Name}})
-				{{- else}}
-					source.{{.SetterFuncName}}({{GenTypeConversionExpr .TargetField .SetterArgType .SetterArgPkgAlias}})
-				{{- end}}
-			}
 		{{- else}}
-			if option.CanSetZero({{.FieldKeyPath}}) || {{GenNotZeroCheck "target" .TargetField}} {
-				{{- if .TargetSourceIsSomeType}}
+			{{- if and (or .TargetFieldIsPtr .TargetIsSlice) .CanClearOnNil}}
+				if target.{{.TargetField.Name}} == nil && option.ClearOnNil({{.FieldKeyPath}}) {
+					source.{{.ClearOnNilFuncName}}()
+				} else {{end}}if {{if not .RequireNonZero}}option.CanSetZero({{.FieldKeyPath}}) || {{end}}{{GenNotZeroCheck "target" .TargetField}} {
+				{{- if .NilToEmpty}}
+					{{- if .TargetSourceIsSomeType}}
+						source.{{.SetterFuncName}}(emptyIfNil(target.{{.TargetField.Name}}))
+					{{- else}}
+						source.{{.SetterFuncName}}(emptyIfNil({{GenTypeConversionExpr .TargetField .SetterArgType .SetterArgPkgAlias}}))
+					{{- end}}
+				{{- else if .TargetSourceIsSomeType}}
 					source.{{.SetterFuncName}}(target.{{.TargetField.Name}})
 				{{- else}}
 					source.{{.SetterFuncName}}({{GenTypeConversionExpr .TargetField .SetterArgType .SetterArgPkgAlias}})

@@ -50,11 +50,13 @@
 // A protobuf field is bound when the ent entity has a struct field with the
 // same snake_case name and the action type has a matching SetXxx method. Fields
 // missing on either side, fields without a setter (such as the ID or immutable
-// fields), and edges are skipped. Non-pointer protobuf values are set even when
-// zero unless the call passes IgnoreSetZeroField for that field. Pointer
-// (proto3 optional) values are set when non-nil; a nil value clears the ent
-// field only when the call passes ClearOnNilField and the builder has a
-// ClearXxx method. Values are converted with a Go conversion when the types
+// fields), and edges are skipped. Protobuf values without presence are set even
+// when zero unless the call passes IgnoreSetZeroField for that field; a nil
+// bytes or repeated value is set as an empty slice, so ent does not store NULL
+// or JSON null. A zero ID is never set, which leaves ent's ID default in place.
+// Proto3 optional values, bytes included, are set when present. A nil value
+// clears the ent field instead when the call passes ClearOnNilField and the
+// builder has a ClearXxx method. Values are converted with a Go conversion when the types
 // differ but are convertible. Incompatible types fail generation unless a
 // custom converter is registered; see [conf.WithStrictTypeCheck].
 //
