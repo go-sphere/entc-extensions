@@ -1,0 +1,84 @@
+{{ range .Fields }}{{ with .Enum }}
+var (
+	toProto{{ .Name }}Map = map[{{ .EntType }}]{{ .PbType }}{
+	{{- range .Values }}
+		{{ .Ent }}: {{ .Pb }},
+	{{- end }}
+	}
+
+	toEnt{{ .Name }}Map = map[{{ .PbType }}]{{ .EntType }}{
+	{{- range .Values }}
+		{{ .Pb }}: {{ .Ent }},
+	{{- end }}
+	}
+)
+
+// ToProto{{ .Name }} returns the protobuf value for e, or 0 if there is none.
+func ToProto{{ .Name }}(e {{ .EntType }}) {{ .PbType }} {
+	return toProto{{ .Name }}Map[e]
+}
+
+// ToEnt{{ .Name }} returns the ent value for v, or "" if there is none.
+func ToEnt{{ .Name }}(v {{ .PbType }}) {{ .EntType }} {
+	return toEnt{{ .Name }}Map[v]
+}
+{{ end }}{{ end }}
+// ToProto{{ .Name }} converts e, leaving out its edges{{ if .HasSensitive }} and sensitive fields{{ end }}. A nil e gives nil.
+{{- if .ToProtoFails }}
+// It fails if an enum field has a non-empty value that is not in the schema.
+{{- end }}
+func ToProto{{ .Name }}(e *{{ .Ent }}) (*{{ .Pb }}, error) {
+	if e == nil {
+		return nil, nil
+	}
+	v := &{{ .Pb }}{}
+{{- range $f := .Fields }}{{ if not .Sensitive }}
+	{{- if .EntSet }}
+	if {{ .EntSet }} {
+	{{- end }}
+	{{- with .Enum }}
+	if _, ok := toProto{{ .Name }}Map[{{ $f.EntExpr }}]; !ok && {{ $f.EntExpr }} != "" {
+		return nil, {{ $.Fmt }}.Errorf("unknown {{ .Label }} value %q", {{ $f.EntExpr }})
+	}
+	{{- end }}
+	v.{{ .PbField }} = {{ .ToPb }}
+	{{- if .EntSet }}
+	}
+	{{- end }}
+{{- end }}{{ end }}
+	return v, nil
+}
+
+// ToEnt{{ .Name }} converts v, leaving out its edges. A nil v gives nil.
+{{- if .ToEntFails }}
+// It fails if v has an enum value that is not in the schema or an invalid UUID.
+{{- end }}
+func ToEnt{{ .Name }}(v *{{ .Pb }}) (*{{ .Ent }}, error) {
+	if v == nil {
+		return nil, nil
+	}
+	e := &{{ .Ent }}{}
+{{- range $f := .Fields }}
+	{{- if .PbSet }}
+	if {{ .PbSet }} {
+	{{- end }}
+	{{- with .Enum }}
+	if _, ok := toEnt{{ .Name }}Map[{{ $f.PbExpr }}]; !ok && {{ $f.PbExpr }} != 0 {
+		return nil, {{ $.Fmt }}.Errorf("unknown {{ .Label }} value %v", {{ $f.PbExpr }})
+	}
+	{{- end }}
+	{{- with .UUID }}
+	id, err := {{ .Package }}.Parse({{ $f.PbExpr }})
+	if err != nil {
+		return nil, {{ $.Fmt }}.Errorf("invalid {{ .Label }}: %w", err)
+	}
+	e.{{ $f.EntField }} = {{ if $f.EntPtr }}new(id){{ else }}id{{ end }}
+	{{- else }}
+	e.{{ .EntField }} = {{ .ToEnt }}
+	{{- end }}
+	{{- if .PbSet }}
+	}
+	{{- end }}
+{{- end }}
+	return e, nil
+}

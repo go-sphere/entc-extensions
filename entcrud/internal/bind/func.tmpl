@@ -1,115 +1,15 @@
-{{- /* gotype: . */ -}}
-func {{.FuncName}}(source *{{.SourcePkgName}}.{{.ActionName}}, target *{{.TargetPkgName}}.{{.TargetName}}, options ...Option) *{{.SourcePkgName}}.{{.ActionName}} {
+func {{.Name}}(source *{{.Action}}, target *{{.Target}}, options ...Option) *{{.Action}} {
 {{- if .Fields}}
 	option := NewBindOptions(options...)
 {{- end}}
 {{- range .Fields}}
-	if option.CanSetField({{.FieldKeyPath}}) {
-		{{- if .HasCustomConverter}}
-			{{- if .TargetFieldIsPtr}}
-				{{- if .CanClearOnNil}}
-					if target.{{.TargetField.Name}} == nil && option.ClearOnNil({{.FieldKeyPath}}) {
-						source.{{.ClearOnNilFuncName}}()
-					} else {
-						{{- if .CanSettNillable}}
-							if target.{{.TargetField.Name}} != nil {
-								source.{{.SetterFuncName}}({{.CustomConverter.Package}}.{{.CustomConverter.Name}}({{if not .CustomConverterTakesPtr}}*{{end}}target.{{.TargetField.Name}}))
-							} else {
-								source.{{.SettNillableFuncName}}(nil)
-							}
-						{{- else}}
-							if target.{{.TargetField.Name}} != nil {
-								source.{{.SetterFuncName}}({{.CustomConverter.Package}}.{{.CustomConverter.Name}}({{if not .CustomConverterTakesPtr}}*{{end}}target.{{.TargetField.Name}}))
-							}
-						{{- end}}
-					}
-				{{- else}}
-					{{- if .CanSettNillable}}
-						if target.{{.TargetField.Name}} != nil {
-							source.{{.SetterFuncName}}({{.CustomConverter.Package}}.{{.CustomConverter.Name}}({{if not .CustomConverterTakesPtr}}*{{end}}target.{{.TargetField.Name}}))
-						} else {
-							source.{{.SettNillableFuncName}}(nil)
-						}
-					{{- else}}
-						if target.{{.TargetField.Name}} != nil {
-							source.{{.SetterFuncName}}({{.CustomConverter.Package}}.{{.CustomConverter.Name}}({{if not .CustomConverterTakesPtr}}*{{end}}target.{{.TargetField.Name}}))
-						}
-					{{- end}}
-				{{- end}}
-			{{- else}}
-				{{- if and .TargetIsSlice .CanClearOnNil}}
-					if target.{{.TargetField.Name}} == nil && option.ClearOnNil({{.FieldKeyPath}}) {
-						source.{{.ClearOnNilFuncName}}()
-					} else {{end}}if {{if not .RequireNonZero}}option.CanSetZero({{.FieldKeyPath}}) || {{end}}{{GenNotZeroCheck "target" .TargetField}} {
-					source.{{.SetterFuncName}}({{.CustomConverter.Package}}.{{.CustomConverter.Name}}(target.{{.TargetField.Name}}))
-				}
-			{{- end}}
-		{{- else if .DerefTargetPtr}}
-			{{- if .CanSettNillable}}
-				{{- if .CanClearOnNil}}
-					if target.{{.TargetField.Name}} == nil && option.ClearOnNil({{.FieldKeyPath}}) {
-						source.{{.ClearOnNilFuncName}}()
-					} else {
-						{{- if .TargetSourceIsSomeType}}
-							source.{{.SettNillableFuncName}}(target.{{.TargetField.Name}})
-						{{- else}}
-							if target.{{.TargetField.Name}} != nil {
-								source.{{.SetterFuncName}}({{GenTypeConversionExpr .TargetField .SetterArgType .SetterArgPkgAlias}})
-							} else {
-								source.{{.SettNillableFuncName}}(nil)
-							}
-						{{- end}}
-					}
-				{{- else}}
-					{{- if .TargetSourceIsSomeType}}
-						source.{{.SettNillableFuncName}}(target.{{.TargetField.Name}})
-					{{- else}}
-						if target.{{.TargetField.Name}} != nil {
-							source.{{.SetterFuncName}}({{GenTypeConversionExpr .TargetField .SetterArgType .SetterArgPkgAlias}})
-						} else {
-							source.{{.SettNillableFuncName}}(nil)
-						}
-					{{- end}}
-				{{- end}}
-			{{- else}}
-				{{- if .CanClearOnNil}}
-					if target.{{.TargetField.Name}} == nil && option.ClearOnNil({{.FieldKeyPath}}) {
-						source.{{.ClearOnNilFuncName}}()
-					} else if target.{{.TargetField.Name}} != nil {
-						{{- if .TargetSourceIsSomeType}}
-							source.{{.SetterFuncName}}(*target.{{.TargetField.Name}})
-						{{- else}}
-							source.{{.SetterFuncName}}({{GenTypeConversionExpr .TargetField .SetterArgType .SetterArgPkgAlias}})
-						{{- end}}
-					}
-				{{- else}}
-					if target.{{.TargetField.Name}} != nil {
-						{{- if .TargetSourceIsSomeType}}
-							source.{{.SetterFuncName}}(*target.{{.TargetField.Name}})
-						{{- else}}
-							source.{{.SetterFuncName}}({{GenTypeConversionExpr .TargetField .SetterArgType .SetterArgPkgAlias}})
-						{{- end}}
-					}
-				{{- end}}
-			{{- end}}
-		{{- else}}
-			{{- if and (or .TargetFieldIsPtr .TargetIsSlice) .CanClearOnNil}}
-				if target.{{.TargetField.Name}} == nil && option.ClearOnNil({{.FieldKeyPath}}) {
-					source.{{.ClearOnNilFuncName}}()
-				} else {{end}}if {{if not .RequireNonZero}}option.CanSetZero({{.FieldKeyPath}}) || {{end}}{{GenNotZeroCheck "target" .TargetField}} {
-				{{- if .NilToEmpty}}
-					{{- if .TargetSourceIsSomeType}}
-						source.{{.SetterFuncName}}(emptyIfNil(target.{{.TargetField.Name}}))
-					{{- else}}
-						source.{{.SetterFuncName}}(emptyIfNil({{GenTypeConversionExpr .TargetField .SetterArgType .SetterArgPkgAlias}}))
-					{{- end}}
-				{{- else if .TargetSourceIsSomeType}}
-					source.{{.SetterFuncName}}(target.{{.TargetField.Name}})
-				{{- else}}
-					source.{{.SetterFuncName}}({{GenTypeConversionExpr .TargetField .SetterArgType .SetterArgPkgAlias}})
-				{{- end}}
-			}
-		{{- end}}
+	if option.CanSetField({{.Const}}) {
+		{{- if .Clearer}}
+		if target.{{.Name}} == nil && option.ClearOnNil({{.Const}}) {
+			source.{{.Clearer}}()
+		} else {{end}}if {{if not .ZeroIsAbsent}}option.CanSetZero({{.Const}}) || {{end}}{{.NotZero}} {
+			source.{{.Setter}}({{.Value}})
+		}
 	}
 {{- end}}
 	return source

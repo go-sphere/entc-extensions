@@ -1,123 +1,82 @@
 package bind
 
-// Options control the behavior of binding operations through various field-level configurations.
-// It provides fine-grained control over how fields are processed during data binding.
+// Options holds the settings of one bind call; see [Option].
 type Options struct {
-	ignoreSetZeroFields map[string]struct{}
-	clearOnNilFields    map[string]struct{}
-	ignoreFields        map[string]struct{}
-	keepFieldsOnly      map[string]struct{}
+	skipZero   fieldSet
+	clearOnNil fieldSet
+	ignored    fieldSet
+	kept       fieldSet // nil means every field
 }
 
-// NewBindOptions creates a new Options instance with the provided option functions applied.
-// This is the recommended way to create binding conf with custom configurations.
-func NewBindOptions(options ...Option) *Options {
-	defaults := &Options{}
-	for _, opt := range options {
-		opt(defaults)
-	}
-	return defaults
-}
-
-// Option defines a function type for configuring Options instances.
-// This pattern allows for flexible and composable option configuration.
+// Option changes how a bind function treats the fields it names. Fields are
+// named by their ent field constants, such as user.FieldName.
 type Option func(*Options)
 
-// IgnoreSetZeroField creates an option that prevents setting zero values for specified fields.
-// Fields marked with this option will not be set if they contain zero values.
-// Without it a zero value is set, and a nil bytes or repeated field is set to an
-// empty slice. A zero ID and an absent optional field are never set.
-func IgnoreSetZeroField(fields ...string) Option {
-	return func(o *Options) {
-		if o.ignoreSetZeroFields == nil {
-			o.ignoreSetZeroFields = make(map[string]struct{}, len(fields))
-		}
-		for _, field := range fields {
-			o.ignoreSetZeroFields[field] = struct{}{}
-		}
+// NewBindOptions returns the Options that result from options.
+func NewBindOptions(options ...Option) *Options {
+	o := &Options{}
+	for _, opt := range options {
+		opt(o)
 	}
+	return o
 }
 
-// ClearOnNilField creates an option that clears fields when nil values are encountered.
-// This is useful for properly handling nullable fields in data binding operations.
-// It applies to optional, message, bytes, and repeated fields whose ent builder
+// IgnoreSetZeroField leaves the ent field unset when its protobuf value is zero.
+// Without it a zero value is set, and a nil bytes or repeated field is set to an
+// empty slice. A zero ID and an absent optional or message field are never set.
+func IgnoreSetZeroField(fields ...string) Option {
+	return func(o *Options) { o.skipZero = o.skipZero.with(fields) }
+}
+
+// ClearOnNilField clears the ent field when its protobuf value is nil. It
+// applies to optional, message, bytes, and repeated fields whose ent builder
 // can clear them.
 func ClearOnNilField(fields ...string) Option {
-	return func(o *Options) {
-		if o.clearOnNilFields == nil {
-			o.clearOnNilFields = make(map[string]struct{}, len(fields))
-		}
-		for _, field := range fields {
-			o.clearOnNilFields[field] = struct{}{}
-		}
-	}
+	return func(o *Options) { o.clearOnNil = o.clearOnNil.with(fields) }
 }
 
-// IgnoreField creates an option that completely excludes specified fields from binding operations.
-// Fields marked with this option will be skipped entirely during data binding.
+// IgnoreField leaves the fields out of the bind call. It takes precedence over
+// [KeepFieldsOnly].
 func IgnoreField(fields ...string) Option {
-	return func(o *Options) {
-		if o.ignoreFields == nil {
-			o.ignoreFields = make(map[string]struct{}, len(fields))
-		}
-		for _, field := range fields {
-			o.ignoreFields[field] = struct{}{}
-		}
-	}
+	return func(o *Options) { o.ignored = o.ignored.with(fields) }
 }
 
-// KeepFieldsOnly creates an option that restricts binding to only the specified fields.
-// When this option is used, all other fields will be ignored during binding operations.
+// KeepFieldsOnly leaves all other fields out of the bind call. Several uses add
+// up.
 func KeepFieldsOnly(fields ...string) Option {
-	return func(o *Options) {
-		if o.keepFieldsOnly == nil {
-			o.keepFieldsOnly = make(map[string]struct{}, len(fields))
-		}
-		for _, field := range fields {
-			o.keepFieldsOnly[field] = struct{}{}
-		}
-	}
+	return func(o *Options) { o.kept = o.kept.with(fields) }
 }
 
-// ClearOnNil checks if a field should be cleared when a nil value is encountered.
-// Returns true if the field is configured for nil clearing, false otherwise.
+// ClearOnNil reports whether a nil value clears field.
 func (o *Options) ClearOnNil(field string) bool {
-	if o.clearOnNilFields == nil {
-		return false
-	}
-	_, ok := o.clearOnNilFields[field]
-	return ok
+	return o.clearOnNil.has(field)
 }
 
-// IgnoreSetZero checks if zero values should be ignored for a specific field.
-// Returns true if the field is configured to ignore zero values, false otherwise.
-func (o *Options) IgnoreSetZero(field string) bool {
-	if o.ignoreSetZeroFields == nil {
-		return false
-	}
-	_, ok := o.ignoreSetZeroFields[field]
-	return ok
-}
-
-// CanSetZero checks if zero values are allowed to be set for a specific field.
-// This is the inverse of IgnoreSetZero for more intuitive usage.
+// CanSetZero reports whether field may be set to its zero value.
 func (o *Options) CanSetZero(field string) bool {
-	return !o.IgnoreSetZero(field)
+	return !o.skipZero.has(field)
 }
 
-// CanSetField determines if a field should be included in binding operations.
-// It respects both the keep-only list and ignore list configurations.
-// Returns true if the field should be processed, false if it should be skipped.
+// CanSetField reports whether field takes part in the bind call.
 func (o *Options) CanSetField(field string) bool {
-	if o.keepFieldsOnly != nil {
-		_, ok := o.keepFieldsOnly[field]
-		return ok
+	return !o.ignored.has(field) && (o.kept == nil || o.kept.has(field))
+}
+
+type fieldSet map[string]struct{}
+
+func (s fieldSet) has(field string) bool {
+	_, ok := s[field]
+	return ok
+}
+
+func (s fieldSet) with(fields []string) fieldSet {
+	if s == nil {
+		s = make(fieldSet, len(fields))
 	}
-	if o.ignoreFields == nil {
-		return true
+	for _, field := range fields {
+		s[field] = struct{}{}
 	}
-	_, ok := o.ignoreFields[field]
-	return !ok
+	return s
 }
 
 // emptyIfNil returns s, or an empty non-nil slice when s is nil.

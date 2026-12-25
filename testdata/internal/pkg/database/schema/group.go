@@ -5,7 +5,7 @@ import (
 	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
-	"github.com/go-sphere/entc-extensions/entproto"
+	"github.com/go-sphere/entc-extensions/entproto/annotation"
 )
 
 type Group struct {
@@ -14,19 +14,19 @@ type Group struct {
 
 func (Group) Annotations() []schema.Annotation {
 	return []schema.Annotation{
-		entproto.Message(),
+		annotation.Message(),
 	}
 }
 
 func (Group) Fields() []ent.Field {
 	return []ent.Field{
 		field.String("name").
-			Annotations(entproto.Field(2)),
+			Annotations(annotation.Field(2)),
 		field.Bool("active").
 			Default(true).
-			Annotations(entproto.Field(3)),
+			Annotations(annotation.Field(3)),
 		field.JSON("labels", []string{}).
-			Annotations(entproto.Field(4)),
+			Annotations(annotation.Field(4)),
 	}
 }
 
@@ -34,6 +34,6 @@ func (Group) Edges() []ent.Edge {
 	return []ent.Edge{
 		edge.From("users", User.Type).
 			Ref("groups").
-			Annotations(entproto.Field(5)),
+			Annotations(annotation.Field(5)),
 	}
 }

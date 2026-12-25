@@ -4,7 +4,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/field"
-	"github.com/go-sphere/entc-extensions/entproto"
+	"github.com/go-sphere/entc-extensions/entproto/annotation"
 )
 
 type Post struct {
@@ -13,13 +13,13 @@ type Post struct {
 
 func (Post) Annotations() []schema.Annotation {
 	return []schema.Annotation{
-		entproto.Message(),
+		annotation.Message(),
 	}
 }
 
 func (Post) Fields() []ent.Field {
 	return []ent.Field{
 		field.String("title").
-			Annotations(entproto.Field(2)),
+			Annotations(annotation.Field(2)),
 	}
 }

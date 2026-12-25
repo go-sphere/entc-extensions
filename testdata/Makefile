@@ -1,8 +1,8 @@
 .PHONY: init deps-update clean generate verify test update-golden
 
 init:
-	go install github.com/bufbuild/buf/cmd/buf@v1.59.0
-	go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11
+	go install github.com/bufbuild/buf/cmd/buf@v1.73.0
+	go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
 
 deps-update:
 	buf dep update

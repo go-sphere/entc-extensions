@@ -1,4 +1,4 @@
-package entgen_test
+package entcrud_test
 
 import (
 	"errors"
@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	entgen "github.com/go-sphere/entc-extensions/entcrud"
+	"github.com/go-sphere/entc-extensions/entcrud"
 	"github.com/go-sphere/entc-extensions/entcrud/conf"
 )
 
@@ -30,7 +30,7 @@ type UserMessage struct {
 	Birthday int64
 }
 
-// This example shows how strict type checking reports a field that needs a
+// This example shows how BindFiles reports a field that needs a
 // custom converter. Real programs pass ent and protobuf types, as in the
 // package documentation.
 func ExampleBindFiles_typeMismatch() {
@@ -43,10 +43,9 @@ func ExampleBindFiles_typeMismatch() {
 	cfg := conf.NewFilesConf(dir, "entbind",
 		conf.NewEntity(User{}, UserMessage{}, []any{UserCreate{}}),
 	)
-	err = entgen.BindFiles(cfg)
+	err = entcrud.BindFiles(cfg)
 
-	var mismatches *conf.TypeMismatchListError
-	if errors.As(err, &mismatches) {
+	if mismatches, ok := errors.AsType[*conf.TypeMismatchListError](err); ok {
 		for _, item := range mismatches.Items {
 			fmt.Printf("%s.%s: %s <- %s\n", item.Entity, item.Field, item.SourceType, item.TargetType)
 			fmt.Println(item.Suggestion)

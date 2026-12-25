@@ -4,7 +4,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/field"
-	"github.com/go-sphere/entc-extensions/entproto"
+	"github.com/go-sphere/entc-extensions/entproto/annotation"
 )
 
 type User struct {
@@ -13,19 +13,19 @@ type User struct {
 
 func (User) Annotations() []schema.Annotation {
 	return []schema.Annotation{
-		entproto.Message(),
+		annotation.Message(),
 	}
 }
 
 func (User) Fields() []ent.Field {
 	return []ent.Field{
 		field.Int("id").
-			Annotations(entproto.Field(1)),
+			Annotations(annotation.Field(1)),
 		field.String("name").
-			Annotations(entproto.Field(2)),
+			Annotations(annotation.Field(2)),
 		field.String("nickname").
 			Optional().
 			Nillable().
-			Annotations(entproto.Field(3)),
+			Annotations(annotation.Field(3)),
 	}
 }

@@ -5,18 +5,18 @@ import (
 	"hash/fnv"
 
 	"entgo.io/ent/entc/gen"
-	"github.com/go-viper/mapstructure/v2"
+	"github.com/go-sphere/entc-extensions/entproto/annotation"
 )
 
 // FixGraph adds missing entproto annotations to g in place; it is what
-// [WithAutoFill] runs before generation. For every schema without a [Message]
-// annotation it adds Message(). For every schema whose Message annotation has
-// Generate=true (that is, not [SkipGen]) it then numbers each member that has
-// neither a [Field] nor a [Skip] annotation: the ID gets [IDFieldNumber], and
+// [WithAutoFill] runs before generation. For every schema without a annotation.Message
+// annotation it adds one. For every schema whose Message annotation has
+// Generate=true (that is, not annotation.SkipGen) it then numbers each member that has
+// neither a annotation.Field nor a annotation.Skip annotation: the ID gets [IDFieldNumber], and
 // other fields and edges get a number in the valid protobuf range derived from
 // a stable hash of the schema name, member kind, and member name, so numbers do
 // not change when members are added, removed, or reordered. Unannotated edges
-// to a schema marked with [SkipGen] get [Skip] instead of a number. Views and
+// to a schema marked with annotation.SkipGen get annotation.Skip instead of a number. Views and
 // edge schemas with a composite ID have no ID field to number.
 //
 // FixGraph stops at the first schema it cannot fix and returns an error: an
@@ -36,17 +36,14 @@ func fixNode(node *gen.Type) error {
 	if node.Annotations == nil {
 		node.Annotations = make(map[string]any, 1)
 	}
-	if node.Annotations[MessageAnnotation] != nil {
-		msg, err := extractMessageAnnotation(node)
-		if err != nil {
-			return &InvalidAnnotationError{Schema: node.Name, Annotation: MessageAnnotation, Cause: err}
-		}
-		if !msg.Generate {
-			return nil
-		}
-	} else {
-		// If the node does not have the message annotation, add it.
-		node.Annotations[MessageAnnotation] = Message()
+	msg, ok, err := messageAnnotation(node)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		node.Annotations[MessageAnnotation] = annotation.Message()
+	case !msg.Generate:
+		return nil
 	}
 
 	exist, err := extractExistFieldID(node)
@@ -85,21 +82,19 @@ func addAnnotationForEdge(ed *gen.Edge, idGenerator *fieldIDGenerator) error {
 	if ed.Annotations[FieldAnnotation] != nil || ed.Annotations[SkipAnnotation] != nil {
 		return nil
 	}
-	if ed.Type.Annotations[MessageAnnotation] != nil {
-		target, err := extractMessageAnnotation(ed.Type)
-		if err != nil {
-			return &InvalidAnnotationError{Schema: ed.Type.Name, Annotation: MessageAnnotation, Cause: err}
-		}
-		if !target.Generate {
-			ed.Annotations[SkipAnnotation] = Skip()
-			return nil
-		}
+	skipGen, err := IsSkipGen(ed.Type)
+	if err != nil {
+		return err
+	}
+	if skipGen {
+		ed.Annotations[SkipAnnotation] = annotation.Skip()
+		return nil
 	}
 	num, err := idGenerator.Next("edge", ed.Name)
 	if err != nil {
 		return err
 	}
-	ed.Annotations[FieldAnnotation] = Field(num)
+	ed.Annotations[FieldAnnotation] = annotation.Field(num)
 	return nil
 }
 
@@ -114,7 +109,7 @@ func addAnnotationForID(fd *gen.Field, idGenerator *fieldIDGenerator) error {
 	if _, occupied := idGenerator.exist[IDFieldNumber]; occupied {
 		return fmt.Errorf("entproto: field number %d is already occupied in schema %q; annotate the ID and conflicting field explicitly", IDFieldNumber, idGenerator.schema)
 	}
-	fd.Annotations[FieldAnnotation] = Field(IDFieldNumber)
+	fd.Annotations[FieldAnnotation] = annotation.Field(IDFieldNumber)
 	idGenerator.exist[IDFieldNumber] = struct{}{}
 	return nil
 }
@@ -131,7 +126,7 @@ func addAnnotationForField(fd *gen.Field, idGenerator *fieldIDGenerator) error {
 	if err != nil {
 		return err
 	}
-	fd.Annotations[FieldAnnotation] = Field(num)
+	fd.Annotations[FieldAnnotation] = annotation.Field(num)
 	return nil
 }
 
@@ -166,36 +161,22 @@ func stableFieldNumber(schema, kind, field string) int {
 func extractExistFieldID(node *gen.Type) (map[int]struct{}, error) {
 	existNums := map[int]struct{}{}
 	for _, fd := range fieldsWithID(node) {
-		num, ok, err := annotatedFieldNumber(fd.Annotations)
+		ann, ok, err := fieldAnnotation(node, fd)
 		if err != nil {
-			return nil, &InvalidAnnotationError{Schema: node.Name, Field: fd.Name, Annotation: FieldAnnotation, Cause: err}
+			return nil, err
 		}
 		if ok {
-			existNums[num] = struct{}{}
+			existNums[ann.Number] = struct{}{}
 		}
 	}
 	for _, ed := range node.Edges {
-		num, ok, err := annotatedFieldNumber(ed.Annotations)
+		ann, ok, err := edgeAnnotation(node, ed)
 		if err != nil {
-			return nil, &InvalidAnnotationError{Schema: node.Name, Edge: ed.Name, Annotation: FieldAnnotation, Cause: err}
+			return nil, err
 		}
 		if ok {
-			existNums[num] = struct{}{}
+			existNums[ann.Number] = struct{}{}
 		}
 	}
 	return existNums, nil
-}
-
-// annotatedFieldNumber returns the number of the Field annotation in
-// annotations; ok is false when there is none.
-func annotatedFieldNumber(annotations map[string]any) (num int, ok bool, err error) {
-	obj, exist := annotations[FieldAnnotation]
-	if !exist {
-		return 0, false, nil
-	}
-	var pbField struct{ Number int }
-	if err := mapstructure.Decode(obj, &pbField); err != nil {
-		return 0, false, err
-	}
-	return pbField.Number, true, nil
 }

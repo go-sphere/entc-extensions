@@ -2,454 +2,241 @@ package entconv
 
 import (
 	"errors"
-	"fmt"
 	"os"
-	"path"
 	"path/filepath"
-	"runtime"
-	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
-
-	"entgo.io/ent/entc/gen"
-	"github.com/go-sphere/entc-extensions/entconv/internal/generator"
-	"github.com/go-sphere/entc-extensions/entproto"
-	"github.com/jhump/protoreflect/desc/builder"
 )
+
+const enumProto = `package entpb
+
+type UserProfile_IPV4 int32
+type UserProfile_State int32
+type UserProfile_Tier int32
 
 const (
-	testEntPackagePath   = "github.com/acme/project/internal/pkg/database/ent"
-	testProtoPackagePath = "github.com/go-sphere/entc-extensions/entconv/testdata/fixtures/pb"
+	UserProfile_IP_V4_LOW  UserProfile_IPV4  = 1
+	UserProfile_IP_V4_HIGH UserProfile_IPV4  = 2
+	UserProfile_STATE_D    UserProfile_State = 1
+	UserProfile_TIER_FREE  UserProfile_Tier  = 1
 )
 
-func TestGenerateConverter_SequentialCallsUseCurrentProtoAlias(t *testing.T) {
-	first, err := GenerateConverter(testOptions(t, "pbA"))
-	if err != nil {
-		t.Fatalf("first GenerateConverter failed: %v", err)
-	}
-	firstCode := string(first)
-	if firstCode == "" {
-		t.Fatal("first GenerateConverter produced empty output")
-	}
-	if !strings.Contains(firstCode, `pbA "`+testProtoPackagePath+`"`) {
-		t.Fatalf("first output does not contain expected proto import alias; output:\n%s", firstCode)
-	}
-
-	second, err := GenerateConverter(testOptions(t, "pbB"))
-	if err != nil {
-		t.Fatalf("second GenerateConverter failed: %v", err)
-	}
-	secondCode := string(second)
-	if secondCode == "" {
-		t.Fatal("second GenerateConverter produced empty output")
-	}
-
-	if !strings.Contains(secondCode, `pbB "`+testProtoPackagePath+`"`) {
-		t.Fatalf("second output does not contain expected proto import alias; output:\n%s", secondCode)
-	}
-	if strings.Contains(secondCode, "pbA.") {
-		t.Fatalf("second output leaked first alias pbA; output:\n%s", secondCode)
-	}
-	if !strings.Contains(secondCode, "func ToProtoUser(") {
-		t.Fatalf("second output missing ToProtoUser; output:\n%s", secondCode)
-	}
-	if !strings.Contains(secondCode, "func ToEntUser(") {
-		t.Fatalf("second output missing ToEntUser; output:\n%s", secondCode)
-	}
-	if !strings.Contains(secondCode, "*pbB.User") {
-		t.Fatalf("second output does not use current alias in signatures; output:\n%s", secondCode)
-	}
-	if !strings.Contains(secondCode, "e.Nickname = new(*v.Nickname)") {
-		t.Fatalf("second output does not preserve nillable nickname; output:\n%s", secondCode)
-	}
-}
-
-func TestGenerateConverterWithOptions_SequentialCallsUseCurrentProtoAlias(t *testing.T) {
-	first, err := GenerateConverterWithOptions(testOptionFuncs(t, "pbA")...)
-	if err != nil {
-		t.Fatalf("first GenerateConverterWithOptions failed: %v", err)
-	}
-	firstCode := string(first)
-	if firstCode == "" {
-		t.Fatal("first GenerateConverterWithOptions produced empty output")
-	}
-	if !strings.Contains(firstCode, `pbA "`+testProtoPackagePath+`"`) {
-		t.Fatalf("first output does not contain expected proto import alias; output:\n%s", firstCode)
-	}
-
-	second, err := GenerateConverterWithOptions(testOptionFuncs(t, "pbB")...)
-	if err != nil {
-		t.Fatalf("second GenerateConverterWithOptions failed: %v", err)
-	}
-	secondCode := string(second)
-	if secondCode == "" {
-		t.Fatal("second GenerateConverterWithOptions produced empty output")
-	}
-	if !strings.Contains(secondCode, `pbB "`+testProtoPackagePath+`"`) {
-		t.Fatalf("second output does not contain expected proto import alias; output:\n%s", secondCode)
-	}
-	if strings.Contains(secondCode, "pbA.") {
-		t.Fatalf("second output leaked first alias pbA; output:\n%s", secondCode)
-	}
-}
-
-func TestGenerateConverterFileWithOptions_GeneratesFile(t *testing.T) {
-	outDir := t.TempDir()
-	opts := append(testOptionFuncs(t, "pbX"), WithOutDir(outDir))
-	if err := GenerateConverterFileWithOptions(opts...); err != nil {
-		t.Fatalf("GenerateConverterFileWithOptions failed: %v", err)
-	}
-
-	generated := filepath.Join(outDir, "user.go")
-	content, err := os.ReadFile(generated)
-	if err != nil {
-		t.Fatalf("reading generated file %q failed: %v", generated, err)
-	}
-	code := string(content)
-	if !strings.Contains(code, "func ToProtoUser(") {
-		t.Fatalf("generated file missing ToProtoUser; output:\n%s", code)
-	}
-	if !strings.Contains(code, `pbX "`+testProtoPackagePath+`"`) {
-		t.Fatalf("generated file missing proto alias import; output:\n%s", code)
-	}
-}
-
-func TestDefaultOptions_UsesScaffoldDefaults(t *testing.T) {
-	opts := DefaultOptions()
-	if opts.IDType != "int64" {
-		t.Fatalf("IDType default = %q, want int64", opts.IDType)
-	}
-	if opts.SchemaPath != "./internal/pkg/database/schema" {
-		t.Fatalf("SchemaPath default = %q", opts.SchemaPath)
-	}
-	if opts.ConvPackage != "entmap" {
-		t.Fatalf("ConvPackage default = %q, want entmap", opts.ConvPackage)
-	}
-	if opts.ProtoFile != "./api/entpb/entpb.pb.go" {
-		t.Fatalf("ProtoFile default = %q", opts.ProtoFile)
-	}
-	if opts.OutDir != "./internal/pkg/render/entmap" {
-		t.Fatalf("OutDir default = %q", opts.OutDir)
-	}
-	if opts.ProtoAlias != "entpb" {
-		t.Fatalf("ProtoAlias default = %q, want entpb", opts.ProtoAlias)
-	}
-	if opts.MissingProtoPolicy != MissingProtoPolicyStrict {
-		t.Fatalf("MissingProtoPolicy default = %q, want %q", opts.MissingProtoPolicy, MissingProtoPolicyStrict)
-	}
-
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return
-	}
-	wantEntPath := path.Join(info.Main.Path, "/internal/pkg/database/ent")
-	wantProtoPath := path.Join(info.Main.Path, "/api/entpb")
-	if opts.EntPackagePath != wantEntPath {
-		t.Fatalf("EntPackagePath default = %q, want %q", opts.EntPackagePath, wantEntPath)
-	}
-	if opts.ProtoPackagePath != wantProtoPath {
-		t.Fatalf("ProtoPackagePath default = %q, want %q", opts.ProtoPackagePath, wantProtoPath)
-	}
-}
-
-func TestGenerateConverter_StrictMissingProtoPolicyFails(t *testing.T) {
-	opts := testOptions(t, "entpb")
-	opts.ProtoFile = writeProtoFixture(t, "missingpb", "NotUser", "")
-	opts.MissingProtoPolicy = MissingProtoPolicyStrict
-
-	_, err := GenerateConverter(opts)
-	if err == nil {
-		t.Fatal("expected error when proto message is missing")
-	}
-	var missing *MissingProtoMessagesError
-	if !errors.As(err, &missing) {
-		t.Fatalf("expected MissingProtoMessagesError, got %T (%v)", err, err)
-	}
-	if len(missing.Missing) != 2 || missing.Missing[0] != "Post" || missing.Missing[1] != "User" {
-		t.Fatalf("missing messages = %v, want [Post User]", missing.Missing)
-	}
-}
-
-func TestGenerateConverter_WarnMissingProtoPolicyContinues(t *testing.T) {
-	opts := testOptions(t, "warnpb")
-	opts.ProtoFile = writeProtoFixture(t, "warnpb", "User", "Id int64\nName string\nNickname *string")
-	opts.MissingProtoPolicy = MissingProtoPolicyWarn
-
-	var warned error
-	opts.WarningHandler = func(err error) {
-		warned = err
-	}
-
-	code, err := GenerateConverter(opts)
-	if err != nil {
-		t.Fatalf("GenerateConverter failed with warn policy: %v", err)
-	}
-	if len(code) == 0 {
-		t.Fatal("expected non-empty generated code")
-	}
-	if warned == nil {
-		t.Fatal("expected warning callback to be called")
-	}
-	var missing *MissingProtoMessagesError
-	if !errors.As(warned, &missing) {
-		t.Fatalf("warning type = %T, want *MissingProtoMessagesError", warned)
-	}
-	if len(missing.Missing) != 1 || missing.Missing[0] != "Post" {
-		t.Fatalf("missing messages = %v, want [Post]", missing.Missing)
-	}
-}
-
-func TestGenerateConverter_RejectsIncompleteProtoMessage(t *testing.T) {
-	opts := testOptions(t, "brokenpb")
-	opts.ProtoFile = writeProtoFixture(t, "brokenpb", "User", "Id int64")
-	opts.MissingProtoPolicy = MissingProtoPolicyWarn
-
-	_, err := GenerateConverter(opts)
-	var contract *ProtoFieldContractError
-	if !errors.As(err, &contract) {
-		t.Fatalf("expected ProtoFieldContractError, got %T (%v)", err, err)
-	}
-	if contract.Message != "User" || contract.Field != "Name" {
-		t.Fatalf("contract error = %+v, want User.Name", contract)
-	}
-}
-
-func TestGenerateConverter_RejectsMismatchedProtoFieldType(t *testing.T) {
-	opts := testOptions(t, "brokenpb")
-	opts.ProtoFile = writeProtoFixture(t, "brokenpb", "User", "Id string\nName string\nNickname *string")
-	opts.MissingProtoPolicy = MissingProtoPolicyWarn
-
-	_, err := GenerateConverter(opts)
-	var contract *ProtoFieldContractError
-	if !errors.As(err, &contract) {
-		t.Fatalf("expected ProtoFieldContractError, got %T (%v)", err, err)
-	}
-	if contract.Field != "Id" || contract.Expected != "int64" || contract.Actual != "string" {
-		t.Fatalf("contract error = %+v", contract)
-	}
-}
-
-func TestValidateOptions_RejectsInvalidIDType(t *testing.T) {
-	opts := testOptions(t, "entpb")
-	opts.IDType = "uint32"
-
-	err := validateOptions(opts)
-	var invalid *InvalidIDTypeError
-	if !errors.As(err, &invalid) {
-		t.Fatalf("expected InvalidIDTypeError, got %T (%v)", err, err)
-	}
-}
-
-func TestProtoDescriptorGoName_NestedMessage(t *testing.T) {
-	cases := []struct {
-		full, pkg, want string
-	}{
-		{"google.protobuf.FieldOptions.FeatureSupport", "google.protobuf", "FieldOptions_FeatureSupport"},
-		{"acme.v1.user_profile", "acme.v1", "UserProfile"},
-		{"acme.v1.outer_msg.InnerKind", "acme.v1", "OuterMsg_InnerKind"},
-		{"acme.v1.outer_msg.inner_kind", "acme.v1", "OuterMsgInnerKind"},
-		{".acme.v1.my_item", "acme.v1", "MyItem"},
-	}
-	for _, tc := range cases {
-		if got := protoDescriptorGoName(tc.full, tc.pkg); got != tc.want {
-			t.Fatalf("protoDescriptorGoName(%q, %q) = %q, want %q", tc.full, tc.pkg, got, tc.want)
-		}
-	}
-}
-
-func TestExpectedProtoGoType_RepeatedBytesAndWireTypes(t *testing.T) {
-	mb := builder.NewMessage("Wire").
-		AddField(builder.NewField("blobs", builder.FieldTypeBytes()).SetNumber(2).SetRepeated()).
-		AddField(builder.NewField("opt_blob", builder.FieldTypeBytes()).SetNumber(3).SetProto3Optional(true)).
-		AddField(builder.NewField("s32", builder.FieldTypeSInt32()).SetNumber(4)).
-		AddField(builder.NewField("s64", builder.FieldTypeSInt64()).SetNumber(5)).
-		AddField(builder.NewField("f32", builder.FieldTypeFixed32()).SetNumber(6)).
-		AddField(builder.NewField("f64", builder.FieldTypeFixed64()).SetNumber(7)).
-		AddField(builder.NewField("sf32", builder.FieldTypeSFixed32()).SetNumber(8)).
-		AddField(builder.NewField("sf64", builder.FieldTypeSFixed64()).SetNumber(9))
-	file, err := builder.NewFile("wire.proto").SetProto3(true).AddMessage(mb).Build()
-	if err != nil {
-		t.Fatalf("build descriptor: %v", err)
-	}
-	msg := file.FindMessage("Wire")
-	want := map[string]string{
-		"blobs":    "[][]byte",
-		"opt_blob": "[]byte",
-		"s32":      "int32",
-		"s64":      "int64",
-		"f32":      "uint32",
-		"f64":      "uint64",
-		"sf32":     "int32",
-		"sf64":     "int64",
-	}
-	for name, expected := range want {
-		got := expectedProtoGoType(&entproto.FieldMappingDescriptor{PbFieldDescriptor: msg.FindFieldByName(name)})
-		if got != expected {
-			t.Errorf("%s: expectedProtoGoType = %q, want %q", name, got, expected)
-		}
-	}
-}
-
-func TestParseProtoFile_TopLevelTypesAndConstsOnly(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "test.pb.go")
-	src := `package pb
-
-type User struct {
-	Id int64
-}
-
-const (
-	User_STATUS_OK = 1
-)
-
-var File_test_proto = "ignored"
-
-func helper() {
-	type localOnly struct {
-		X int
-	}
-	const localConst = 2
-	var _ = localOnly{X: localConst}
+type UserProfile struct {
+	Id    int64
+	IpV4  UserProfile_IPV4
+	State UserProfile_State
+	Tier  *UserProfile_Tier
 }
 `
-	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+
+// fixtureOptions returns options for the schema package testdata/fixtures/name
+// and a .pb.go file with the given source.
+func fixtureOptions(t *testing.T, name, proto string) *Options {
+	t.Helper()
+	protoFile := filepath.Join(t.TempDir(), "fixture.pb.go")
+	if err := os.WriteFile(protoFile, []byte(proto), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	info, err := parseProtoFile(file)
-	if err != nil {
-		t.Fatalf("parseProtoFile: %v", err)
-	}
-	if _, ok := info.Messages["User"]; !ok {
-		t.Fatal("missing top-level message User")
-	}
-	if _, ok := info.Messages["localOnly"]; ok {
-		t.Fatal("function-local struct localOnly must not be collected")
-	}
-	if _, ok := info.Consts["User_STATUS_OK"]; !ok {
-		t.Fatal("missing top-level const User_STATUS_OK")
-	}
-	if _, ok := info.Consts["localConst"]; ok {
-		t.Fatal("function-local const localConst must not be collected")
-	}
-	if _, ok := info.Consts["File_test_proto"]; ok {
-		t.Fatal("top-level var File_test_proto must not be collected as const")
-	}
-}
-
-func TestMatchTypes_SkipsSkipGenSchemas(t *testing.T) {
-	g := &gen.Graph{
-		Nodes: []*gen.Type{
-			{Name: "User", Annotations: map[string]any{entproto.MessageAnnotation: entproto.Message()}},
-			{Name: "SkipDirect", Annotations: map[string]any{entproto.MessageAnnotation: entproto.SkipGen()}},
-			{Name: "SkipMap", Annotations: map[string]any{entproto.MessageAnnotation: map[string]any{"Generate": false}}},
-		},
-	}
-	protoMsgs := map[string]*generator.ProtoMessage{
-		"User": {Name: "User"},
-	}
-	matched, missing := matchTypes(g, protoMsgs)
-	if missing != nil {
-		t.Fatalf("expected SkipGen schemas to be skipped, got missing=%v", missing)
-	}
-	if len(matched) != 1 || matched[0].MessageName != "User" {
-		t.Fatalf("matched = %+v, want only User", matched)
-	}
-}
-
-func TestGenerateConverter_WithAutoFill(t *testing.T) {
-	fixtureDir := filepath.Join(moduleRoot(t), "testdata", "fixtures", "autofillschema")
-	pbFile := writeProtoFixture(t, "entpb", "Item", "Id int64\nTitle string")
-
-	baseOpts := func(autoFill bool) *Options {
-		opts := NewOptions(
-			WithSchemaPath(fixtureDir),
-			WithEntPackagePath(testEntPackagePath),
-			WithProtoFile(pbFile),
-			WithProtoPackagePath(testProtoPackagePath),
-			WithProtoAlias("entpb"),
-			WithOutDir(t.TempDir()),
-		)
-		opts.AutoFill = autoFill
-		return opts
-	}
-
-	// Without AutoFill, unannotated Item fails strict missing-proto / contract check
-	// (no message descriptor for Item).
-	if _, err := GenerateConverter(baseOpts(false)); err == nil {
-		t.Fatal("expected GenerateConverter without AutoFill to fail on unannotated schema")
-	}
-
-	// With AutoFill (via WithAutoFill()), Item gets auto-annotated and Hidden (SkipGen) is skipped.
-	opts := NewOptions(
-		WithSchemaPath(fixtureDir),
-		WithEntPackagePath(testEntPackagePath),
-		WithProtoFile(pbFile),
-		WithProtoPackagePath(testProtoPackagePath),
-		WithProtoAlias("entpb"),
-		WithOutDir(t.TempDir()),
-		WithAutoFill(),
-	)
-	code, err := GenerateConverter(opts)
-	if err != nil {
-		t.Fatalf("GenerateConverter with WithAutoFill failed: %v", err)
-	}
-	src := string(code)
-	if !strings.Contains(src, "func ToProtoItem(") || !strings.Contains(src, "func ToEntItem(") {
-		t.Fatalf("expected ToProtoItem/ToEntItem in generated output:\n%s", src)
-	}
-	if strings.Contains(src, "Hidden") {
-		t.Fatalf("SkipGen schema Hidden should not appear in generated output:\n%s", src)
-	}
-}
-
-func testOptions(t *testing.T, alias string) *Options {
-	t.Helper()
-
-	fixtureRoot := filepath.Join(moduleRoot(t), "testdata", "fixtures")
 	return &Options{
-		SchemaPath:       filepath.Join(fixtureRoot, "schema"),
-		EntPackagePath:   testEntPackagePath,
-		IDType:           "int64",
-		ProtoFile:        filepath.Join(fixtureRoot, "pb", "fixture.pb.go"),
+		SchemaPath:       "./testdata/fixtures/" + name,
+		EntPackagePath:   "example.com/project/ent",
+		ProtoFile:        protoFile,
+		ProtoPackagePath: "example.com/project/entpb",
 		ConvPackage:      "entmap",
-		ProtoPackagePath: testProtoPackagePath,
-		ProtoAlias:       alias,
-		OutDir:           filepath.Join(fixtureRoot, "out"),
+		OutDir:           filepath.Join(t.TempDir(), "entmap"),
 	}
 }
 
-func testOptionFuncs(t *testing.T, alias string) []Option {
+func generateFiles(t *testing.T, opts *Options) map[string]string {
 	t.Helper()
+	if err := GenerateConverterFile(opts); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(opts.OutDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string]string)
+	for _, entry := range entries {
+		content, err := os.ReadFile(filepath.Join(opts.OutDir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[entry.Name()] = string(content)
+	}
+	return files
+}
 
-	fixtureRoot := filepath.Join(moduleRoot(t), "testdata", "fixtures")
-	return []Option{
-		WithSchemaPath(filepath.Join(fixtureRoot, "schema")),
-		WithEntPackagePath(testEntPackagePath),
-		WithIDType("int64"),
-		WithProtoFile(filepath.Join(fixtureRoot, "pb", "fixture.pb.go")),
-		WithConvPackage("entmap"),
-		WithProtoPackagePath(testProtoPackagePath),
-		WithProtoAlias(alias),
-		WithOutDir(filepath.Join(fixtureRoot, "out")),
+func assertContains(t *testing.T, code string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated code does not contain %q", want)
+		}
+	}
+	if t.Failed() {
+		t.Log(code)
 	}
 }
 
-func moduleRoot(t *testing.T) string {
-	t.Helper()
-
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("failed to locate test file path")
-	}
-	return filepath.Dir(file)
+func TestGenerateConverterFile_Enums(t *testing.T) {
+	code := generateFiles(t, fixtureOptions(t, "enumschema", enumProto))["userprofile.go"]
+	assertContains(t, code,
+		`"example.com/project/ent/userprofile"`,
+		// Constants are named after the enum value, not its type.
+		"userprofile.IPV4Low:  entpb.UserProfile_IP_V4_LOW",
+		// Ent names the constant of a named value after the name.
+		"userprofile.StateDraft: entpb.UserProfile_STATE_D",
+		// Ent declares no type or constants for an enum with a GoType.
+		`"github.com/go-sphere/entc-extensions/entconv/testdata/fixtures/enumschema"`,
+		"map[enumschema.Tier]entpb.UserProfile_Tier{\n\t\t\"free\": entpb.UserProfile_TIER_FREE",
+		"v.Tier = new(ToProtoUserProfile_Tier(*e.Tier))",
+		"e.Tier = new(ToEntUserProfile_Tier(*v.Tier))",
+	)
 }
 
-func writeProtoFixture(t *testing.T, pkg, msg, fields string) string {
-	t.Helper()
-	file := filepath.Join(t.TempDir(), "fixture.pb.go")
-	content := fmt.Sprintf("package %s\ntype %s struct {\n%s\n}\n", pkg, msg, fields)
-	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
-		t.Fatalf("write fixture pb.go: %v", err)
+func TestGenerateConverterFile_MissingEnumConst(t *testing.T) {
+	proto := strings.Replace(enumProto, "UserProfile_STATE_D ", "UserProfile_STATE_X ", 1)
+	err := GenerateConverterFile(fixtureOptions(t, "enumschema", proto))
+	missing, ok := errors.AsType[*EnumConstMissingError](err)
+	if !ok || missing.Message != "UserProfile" || missing.Field != "State" || missing.Const != "UserProfile_STATE_D" {
+		t.Fatalf("got %v, want a missing UserProfile_STATE_D", err)
 	}
-	return file
+}
+
+func TestGenerateConverterFile_ImportNameCollisions(t *testing.T) {
+	proto := strings.Replace(enumProto, "package entpb", "package ent", 1)
+	opts := fixtureOptions(t, "enumschema", proto)
+	opts.EntPackagePath = "example.com/project/database"
+	code := generateFiles(t, opts)["userprofile.go"]
+	assertContains(t, code,
+		`ent "example.com/project/database"`,
+		`ent2 "example.com/project/entpb"`,
+		"func ToProtoUserProfile(e *ent.UserProfile) (*ent2.UserProfile, error)",
+	)
+}
+
+const messageProto = `package pb
+
+type User struct {
+	Id       int64
+	Name     string
+	Nickname *string
+}
+`
+
+func TestGenerateConverterFile_MissingMessages(t *testing.T) {
+	opts := fixtureOptions(t, "schema", messageProto)
+	err := GenerateConverterFile(opts)
+	missing, ok := errors.AsType[*MissingProtoMessagesError](err)
+	if !ok || !slices.Equal(missing.Missing, []string{"Post"}) {
+		t.Fatalf("got %v, want a missing Post", err)
+	}
+
+	opts.MissingProtoPolicy = MissingProtoPolicyWarn
+	var warning error
+	opts.WarningHandler = func(err error) { warning = err }
+	files := generateFiles(t, opts)
+	if _, ok := files["user.go"]; !ok || len(files) != 1 {
+		t.Errorf("generated %d files, want only user.go", len(files))
+	}
+	if _, ok := errors.AsType[*MissingProtoMessagesError](warning); !ok {
+		t.Errorf("warning = %v, want a MissingProtoMessagesError", warning)
+	}
+}
+
+func TestGenerateConverterFile_ProtoFieldContract(t *testing.T) {
+	for _, tc := range []struct {
+		name, old, new string
+		want           ProtoFieldContractError
+	}{
+		{"missing", "Name     string", "", ProtoFieldContractError{Message: "User", Field: "Name", Expected: "string"}},
+		{"type", "*string", "string", ProtoFieldContractError{Message: "User", Field: "Nickname", Expected: "*string", Actual: "string"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := fixtureOptions(t, "schema", strings.Replace(messageProto, tc.old, tc.new, 1))
+			opts.MissingProtoPolicy = MissingProtoPolicyWarn
+			opts.WarningHandler = func(error) {}
+			err := GenerateConverterFile(opts)
+			if got, ok := errors.AsType[*ProtoFieldContractError](err); !ok || *got != tc.want {
+				t.Fatalf("got %v, want %v", err, &tc.want)
+			}
+		})
+	}
+}
+
+func TestGenerateConverterFile_AutoFill(t *testing.T) {
+	opts := fixtureOptions(t, "autofillschema", "package pb\n\ntype Item struct {\n\tId int64\n\tTitle string\n}\n")
+	if err := GenerateConverterFile(opts); err == nil {
+		t.Fatal("generation without annotations succeeded")
+	}
+	opts.AutoFill = true
+	files := generateFiles(t, opts)
+	assertContains(t, files["item.go"], "v.Title = e.Title")
+	if len(files) != 1 {
+		t.Errorf("generated %d files, want only item.go: Hidden is annotated with SkipGen", len(files))
+	}
+}
+
+func TestGenerateConverterFile_InvalidOptions(t *testing.T) {
+	opts := fixtureOptions(t, "schema", messageProto)
+	opts.OutDir = ""
+	if err, ok := errors.AsType[*RequiredOptionError](GenerateConverterFile(opts)); !ok || err.Field != "OutDir" {
+		t.Errorf("empty OutDir: got %v", err)
+	}
+	opts = fixtureOptions(t, "schema", messageProto)
+	opts.IDType = "uint32"
+	if err, ok := errors.AsType[*InvalidIDTypeError](GenerateConverterFile(opts)); !ok || err.Value != "uint32" {
+		t.Errorf("IDType uint32: got %v", err)
+	}
+	opts = fixtureOptions(t, "schema", messageProto)
+	opts.MissingProtoPolicy = "WARN"
+	if err := GenerateConverterFile(opts); err == nil {
+		t.Error("unknown MissingProtoPolicy was accepted")
+	}
+}
+
+func TestParseProtoFile_TopLevelDeclarationsOnly(t *testing.T) {
+	opts := fixtureOptions(t, "schema", `package pb
+
+type User struct{ Tags []*sub.Tag }
+
+const User_OK = 1
+
+var File_test = ""
+
+func _() {
+	type local struct{ X int }
+	const localConst = 2
+}
+`)
+	pb, err := parseProtoFile(opts.ProtoFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pb.name != "pb" || len(pb.messages) != 1 || pb.messages["User"]["Tags"] != "[]*sub.Tag" {
+		t.Errorf("package %s, messages %v", pb.name, pb.messages)
+	}
+	if len(pb.consts) != 1 || !pb.consts["User_OK"] {
+		t.Errorf("consts = %v, want only User_OK", pb.consts)
+	}
+}
+
+func TestUnqualified(t *testing.T) {
+	for in, want := range map[string]string{
+		"":              "",
+		"int64":         "int64",
+		"*string":       "*string",
+		"pb.Status":     "Status",
+		"*pb.Status":    "*Status",
+		"[]*pb.User":    "[]*User",
+		"[][]byte":      "[][]byte",
+		"[]*User":       "[]*User",
+		"json.RawValue": "RawValue",
+	} {
+		if got := unqualified(in); got != want {
+			t.Errorf("unqualified(%q) = %q, want %q", in, got, want)
+		}
+	}
 }

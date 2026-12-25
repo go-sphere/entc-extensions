@@ -3,186 +3,88 @@ package entproto
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"regexp"
-	"slices"
 	"strings"
 
 	"entgo.io/ent/entc/gen"
-	"github.com/go-viper/mapstructure/v2"
+	"github.com/go-sphere/entc-extensions/entproto/internal/annot"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-// EnumAnnotation is the annotation name under which [Enum] is stored in ent
-// field annotations.
-const EnumAnnotation = "ProtoEnum"
+// ErrEnumFieldsNotAnnotated matches, with errors.Is, the error reported when an
+// annotation.Enum does not list exactly as many values as the ent enum field
+// defines.
+var ErrEnumFieldsNotAnnotated = errors.New("entproto: all enum values must be numbered by annotation.Enum")
 
 var (
-	// ErrEnumFieldsNotAnnotated matches, with errors.Is, the error reported
-	// when an [Enum] annotation does not list exactly as many values as the ent
-	// enum field defines.
-	ErrEnumFieldsNotAnnotated = errors.New("entproto: all Enum options must be covered with an entproto.Enum annotation")
-	normalizeEnumIdent        = regexp.MustCompile(`[^a-zA-Z0-9_]+`)
+	snake  = gen.Funcs["snake"].(func(string) string)
+	pascal = gen.Funcs["pascal"].(func(string) string)
+
+	nonIdentifier = regexp.MustCompile(`[^a-zA-Z0-9_]+`)
 )
 
-// EnumOption configures the annotation returned by [Enum].
-type EnumOption func(*enum)
-
-// Enum maps each value of an ent enum field to a protobuf enum number. Use it
-// together with [Field] on the same field. vals must contain every ent enum
-// value and nothing else, and protobuf identifiers derived from the values must
-// not collide after [NormalizeEnumIdentifier].
-//
-// Number 0 is special: if the ent field has a default, the default value must
-// map to 0; otherwise no value may use 0, and entproto emits
-// <FIELD>_UNSPECIFIED = 0 itself. The generated enum is nested in the message
-// and named after the field in PascalCase; value names are
-// <FIELD>_<VALUE> in upper snake case unless [OmitFieldPrefix] is set.
-// Violations are reported when the schema is converted, not when Enum is
-// called.
-func Enum(vals map[string]int32, opts ...EnumOption) *enum {
-	e := &enum{Options: vals}
-	for _, op := range opts {
-		op(e)
+// enumDescriptor returns the enum generated for the ent enum field f. If f has a
+// default value, that value must have number 0; if not, 0 is the generated
+// <FIELD>_UNSPECIFIED value.
+func enumDescriptor(f *gen.Field) (*descriptorpb.EnumDescriptorProto, error) {
+	ann, err := enumAnnotation(f)
+	if err != nil {
+		return nil, err
 	}
-	return e
-}
-
-// OmitFieldPrefix configures the Enum to omit the field name prefix from
-// the enum labels on the generated protobuf message. Used for backwards
-// compatibility with earlier versions of entproto where the field name
-// wasn't prepended to the enum labels.
-func OmitFieldPrefix() EnumOption {
-	return func(e *enum) {
-		e.OmitFieldPrefix = true
+	if len(ann.Options) != len(f.Enums) {
+		return nil, fmt.Errorf("%w: field %q has %d values, the annotation lists %d",
+			ErrEnumFieldsNotAnnotated, f.Name, len(f.Enums), len(ann.Options))
 	}
-}
 
-type enum struct {
-	Options         map[string]int32
-	OmitFieldPrefix bool
-}
-
-func (*enum) Name() string {
-	return EnumAnnotation
-}
-
-func (e *enum) findByNumber(n int32) (string, bool) {
-	for _, k := range slices.Sorted(maps.Keys(e.Options)) {
-		if e.Options[k] == n {
-			return k, true
-		}
+	enum := &descriptorpb.EnumDescriptorProto{Name: proto.String(pascal(f.Name))}
+	add := func(name string, number int32) {
+		enum.Value = append(enum.Value, &descriptorpb.EnumValueDescriptorProto{Name: &name, Number: &number})
 	}
-	return "", false
-}
-
-// Verify checks the annotation against the ent enum field fld using the rules
-// documented on [Enum]. A value count mismatch matches
-// [ErrEnumFieldsNotAnnotated] with errors.Is.
-func (e *enum) Verify(fld *gen.Field) error {
-	// Verify that all fields on the Enum are in the annotation.
-	if len(e.Options) != len(fld.Enums) {
-		return fmt.Errorf("%w: field %q has %d values, the annotation lists %d",
-			ErrEnumFieldsNotAnnotated, fld.Name, len(fld.Enums), len(e.Options))
+	prefix := strings.ToUpper(snake(f.Name)) + "_"
+	names := make(map[string]bool, len(f.Enums)+1)
+	values := make(map[int32]string, len(f.Enums))
+	if !f.Default {
+		add(prefix+"UNSPECIFIED", 0)
+		names[prefix+"UNSPECIFIED"] = true
 	}
-	pbNames := make(map[string]struct{}, len(fld.Enums)+1)
-	pbNums := make(map[int32]string, len(fld.Enums))
-	if !fld.Default {
-		pbNames[unspecifiedEnumValueName(fld)] = struct{}{}
-	}
-	for _, opt := range fld.Enums {
-		num, ok := e.Options[opt.Value]
+	for _, opt := range f.Enums {
+		number, ok := ann.Options[opt.Value]
 		if !ok {
-			return fmt.Errorf("entproto: value %q of enum field %q is not numbered by its entproto.Enum annotation",
-				opt.Value, fld.Name)
+			return nil, fmt.Errorf("entproto: value %q of enum field %q is not numbered by its annotation.Enum",
+				opt.Value, f.Name)
 		}
-		pbName := e.protoValueName(fld, opt.Value)
-		if _, ok := pbNames[pbName]; ok {
-			return fmt.Errorf("entproto: value %q of enum field %q produces the protobuf enum value name %q, which is already in use",
-				opt.Value, fld.Name, pbName)
+		if other, dup := values[number]; dup {
+			return nil, fmt.Errorf("entproto: value %q of enum field %q maps to protobuf enum number %d, which is already used by %q",
+				opt.Value, f.Name, number, other)
 		}
-		pbNames[pbName] = struct{}{}
-		if prev, dup := pbNums[num]; dup {
-			return fmt.Errorf("entproto: value %q of enum field %q maps to protobuf enum number %d, which is already used by %q",
-				opt.Value, fld.Name, num, prev)
+		values[number] = opt.Value
+		name := enumValueName(ann, prefix, opt.Value)
+		if names[name] {
+			return nil, fmt.Errorf("entproto: value %q of enum field %q produces the protobuf enum value name %q, which is already in use",
+				opt.Value, f.Name, name)
 		}
-		pbNums[num] = opt.Value
+		names[name] = true
+		add(name, number)
 	}
 
-	// A default value must map to number 0; without one, 0 is reserved for the
-	// generated <FIELD>_UNSPECIFIED value.
-	zeroValue, hasZero := e.findByNumber(0)
-	if fld.Default {
-		dv, ok := fld.DefaultValue().(string)
-		if !ok {
-			return fmt.Errorf("entproto: default value of enum field %q should be a string", fld.Name)
-		}
-		if !hasZero {
-			return fmt.Errorf("entproto: enum field %q has a default value but"+
-				" its entproto.Enum annotation doesn't number any value 0", fld.Name)
-		}
-		if zeroValue != dv {
-			return fmt.Errorf(
-				"entproto: default value of enum field %q is %q, but its entproto.Enum annotation numbers %q as 0",
-				fld.Name, dv, zeroValue)
-		}
-	} else if hasZero {
-		return fmt.Errorf("entproto: enum field %q has no default value but"+
-			" its entproto.Enum annotation numbers %q as 0", fld.Name, zeroValue)
+	zero, hasZero := values[0]
+	switch {
+	case !f.Default && hasZero:
+		return nil, fmt.Errorf("entproto: enum field %q has no default value but its annotation.Enum numbers %q as 0", f.Name, zero)
+	case f.Default && !hasZero:
+		return nil, fmt.Errorf("entproto: enum field %q has a default value but its annotation.Enum doesn't number any value 0", f.Name)
+	case f.Default && f.DefaultValue() != zero:
+		return nil, fmt.Errorf("entproto: default value of enum field %q is %q, but its annotation.Enum numbers %q as 0",
+			f.Name, f.DefaultValue(), zero)
 	}
-
-	return nil
+	return enum, nil
 }
 
-// protoValueName returns the protobuf enum value name generated for value of
-// the ent enum field fld.
-func (e *enum) protoValueName(fld *gen.Field, value string) string {
-	name := strings.ToUpper(snake(NormalizeEnumIdentifier(value)))
-	if e.OmitFieldPrefix {
+func enumValueName(ann annot.Enum, prefix, value string) string {
+	name := strings.ToUpper(snake(strings.ToUpper(nonIdentifier.ReplaceAllString(value, "_"))))
+	if ann.OmitFieldPrefix {
 		return name
 	}
-	return strings.ToUpper(snake(fld.Name)) + "_" + name
-}
-
-// unspecifiedEnumValueName returns the name of the zero value generated for an
-// enum field without a default.
-func unspecifiedEnumValueName(fld *gen.Field) string {
-	return strings.ToUpper(snake(fld.Name)) + "_UNSPECIFIED"
-}
-
-// EnumValueNumber returns the protobuf number that the [Enum] annotation on fld
-// assigns to the ent enum value. ok is false when fld has no decodable Enum
-// annotation or the annotation does not list value. It lets consumers resolve
-// the real protobuf value descriptor (and therefore its generated Go constant
-// name) instead of re-deriving it from naming conventions.
-func EnumValueNumber(fld *gen.Field, value string) (int32, bool) {
-	ann, err := extractEnumAnnotation(fld)
-	if err != nil {
-		return 0, false
-	}
-	n, ok := ann.Options[value]
-	return n, ok
-}
-
-func extractEnumAnnotation(fld *gen.Field) (*enum, error) {
-	annot, ok := fld.Annotations[EnumAnnotation]
-	if !ok {
-		return nil, fmt.Errorf("entproto: field %q does not have an entproto.Enum annotation", fld.Name)
-	}
-
-	var out enum
-	err := mapstructure.Decode(annot, &out)
-	if err != nil {
-		return nil, fmt.Errorf("entproto: unable to decode entproto.Enum annotation for field %q: %w",
-			fld.Name, err)
-	}
-
-	return &out, nil
-}
-
-// NormalizeEnumIdentifier upper-cases s and replaces every run of characters
-// other than ASCII letters, digits, and underscore with a single underscore,
-// for example "in-progress" -> "IN_PROGRESS". entproto applies it to ent enum
-// values before building protobuf enum value names.
-func NormalizeEnumIdentifier(s string) string {
-	return strings.ToUpper(normalizeEnumIdent.ReplaceAllString(s, "_"))
+	return prefix + name
 }

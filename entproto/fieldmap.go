@@ -1,30 +1,41 @@
 package entproto
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
-	"strings"
 
 	"entgo.io/ent/entc/gen"
-	"entgo.io/ent/schema/field"
-	"github.com/jhump/protoreflect/desc" //nolint:staticcheck // Adapter APIs still expose jhump v1 descriptors.
-	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/compiler/protogen"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // FieldMap returns the mapping between the protobuf fields of the message for
 // schemaName and the ent fields and edges they came from. It returns the same
-// errors as [Adapter.GetMessageDescriptor], or an error if schemaName is not in
-// the graph.
+// errors as [Adapter.GetMessageDescriptor].
 func (a *Adapter) FieldMap(schemaName string) (FieldMap, error) {
-	bt, ok := a.nodeByName[schemaName]
-	if !ok {
-		return nil, fmt.Errorf("entproto: could not find schema %q in graph", schemaName)
-	}
-	md, err := a.GetMessageDescriptor(schemaName)
+	msg, err := a.message(schemaName)
 	if err != nil {
 		return nil, err
 	}
-	return a.mapFields(bt, md)
+	node := a.graph.Nodes[slices.IndexFunc(a.graph.Nodes, func(n *gen.Type) bool { return n.Name == schemaName })]
+	pbFields := make(map[string]*protogen.Field, len(msg.Fields))
+	for _, f := range msg.Fields {
+		pbFields[string(f.Desc.Name())] = f
+	}
+	// Fields and edges annotated with annotation.Skip have no protobuf field.
+	m := make(FieldMap, len(msg.Fields))
+	for _, f := range fieldsWithID(node) {
+		if pb, ok := pbFields[f.Name]; ok {
+			m[f.Name] = &FieldMappingDescriptor{EntField: f, PbField: pb}
+		}
+	}
+	for _, e := range node.Edges {
+		if pb, ok := pbFields[e.Name]; ok {
+			m[e.Name] = &FieldMappingDescriptor{EntEdge: e, PbField: pb}
+		}
+	}
+	return m, nil
 }
 
 // FieldMap maps protobuf field names (equal to the ent field or edge names) to
@@ -34,244 +45,119 @@ type FieldMap map[string]*FieldMappingDescriptor
 // Fields returns the descriptors of all non-edge fields, including the ID,
 // sorted by [FieldMappingDescriptor.PbStructField].
 func (m FieldMap) Fields() []*FieldMappingDescriptor {
-	return m.sorted(func(f *FieldMappingDescriptor) bool { return !f.IsEdgeField })
-}
-
-// ID returns the descriptor of the ID field, or nil if the message has none
-// (for example when the ID is annotated with [Skip]).
-func (m FieldMap) ID() *FieldMappingDescriptor {
-	for _, f := range m {
-		if f.IsIDField {
-			return f
-		}
-	}
-	return nil
+	return m.sorted(func(d *FieldMappingDescriptor) bool { return d.EntField != nil })
 }
 
 // Edges returns the descriptors of all edge fields, sorted by
 // [FieldMappingDescriptor.PbStructField].
 func (m FieldMap) Edges() []*FieldMappingDescriptor {
-	return m.sorted(func(f *FieldMappingDescriptor) bool { return f.IsEdgeField })
-}
-
-// Enums returns the descriptors of all enum-typed fields, sorted by
-// [FieldMappingDescriptor.PbStructField].
-func (m FieldMap) Enums() []*FieldMappingDescriptor {
-	return m.sorted(func(f *FieldMappingDescriptor) bool { return f.IsEnumField })
+	return m.sorted(func(d *FieldMappingDescriptor) bool { return d.EntEdge != nil })
 }
 
 func (m FieldMap) sorted(keep func(*FieldMappingDescriptor) bool) []*FieldMappingDescriptor {
 	var out []*FieldMappingDescriptor
-	for _, f := range m {
-		if keep(f) {
-			out = append(out, f)
+	for _, d := range m {
+		if keep(d) {
+			out = append(out, d)
 		}
 	}
 	slices.SortFunc(out, func(a, b *FieldMappingDescriptor) int {
-		return strings.Compare(a.PbStructField(), b.PbStructField())
+		return cmp.Compare(a.PbStructField(), b.PbStructField())
 	})
 	return out
 }
 
 // FieldMappingDescriptor describes how one protobuf field maps to an ent field
-// or edge. Exactly one of EntField and EntEdge is set, as indicated by
-// IsEdgeField; ReferencedPbType is the target message for edges and nil
-// otherwise.
+// or edge. Exactly one of EntField and EntEdge is set.
 type FieldMappingDescriptor struct {
-	EntField          *gen.Field
-	EntEdge           *gen.Edge
-	PbFieldDescriptor *desc.FieldDescriptor
-	IsEdgeField       bool
-	IsIDField         bool
-	IsEnumField       bool
-	ReferencedPbType  *desc.MessageDescriptor
+	EntField *gen.Field
+	EntEdge  *gen.Edge
+	// PbField is the protobuf field with its descriptor and the names
+	// protoc-gen-go generates for it.
+	PbField *protogen.Field
 }
 
 // PbStructField returns the Go struct field name protoc-gen-go generates for
 // the protobuf field, for example "created_at" -> "CreatedAt".
 func (d *FieldMappingDescriptor) PbStructField() string {
-	return camelCase(d.PbFieldDescriptor.GetName())
+	return d.PbField.GoName
 }
 
-// PbFieldName returns the same Go struct field name as
-// [FieldMappingDescriptor.PbStructField].
-//
-// Deprecated: Use [FieldMappingDescriptor.PbStructField].
-func (d *FieldMappingDescriptor) PbFieldName() string {
-	return d.PbStructField()
+// PbGoType returns the type of that struct field, with the name of a message or
+// enum type not qualified by its package, for example "*int64" or "[]*User".
+func (d *FieldMappingDescriptor) PbGoType() string {
+	var name string
+	switch kind := d.PbField.Desc.Kind(); kind {
+	case protoreflect.BoolKind, protoreflect.StringKind:
+		name = kind.String()
+	case protoreflect.BytesKind:
+		name = "[]byte"
+	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
+		name = "int32"
+	case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind:
+		name = "int64"
+	case protoreflect.Uint32Kind, protoreflect.Fixed32Kind:
+		name = "uint32"
+	case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
+		name = "uint64"
+	case protoreflect.FloatKind:
+		name = "float32"
+	case protoreflect.DoubleKind:
+		name = "float64"
+	case protoreflect.EnumKind:
+		name = d.PbField.Enum.GoIdent.GoName
+	case protoreflect.MessageKind, protoreflect.GroupKind:
+		name = "*" + d.PbField.Message.GoIdent.GoName
+	}
+	if d.PbField.Desc.IsList() {
+		return "[]" + name
+	}
+	if d.IsProto3OptionalPointer() {
+		return "*" + name
+	}
+	return name
 }
 
 // IsEntEnum reports whether the field maps an ent enum field to the nested
 // protobuf enum entproto generates for it, as opposed to an external enum
-// referenced with [EnumField] or [TypeName]. Only such fields have values
-// numbered by an [Enum] annotation.
+// referenced with annotation.EnumField or annotation.TypeName. Only such fields
+// have values numbered by an annotation.Enum.
 func (d *FieldMappingDescriptor) IsEntEnum() bool {
-	if !d.IsEnumField || d.EntField == nil || d.EntField.Type.Type != field.TypeEnum || d.PbFieldDescriptor == nil {
-		return false
-	}
-	enumType := d.PbFieldDescriptor.GetEnumType()
-	owner := d.PbFieldDescriptor.GetOwner()
-	return enumType != nil && owner != nil && enumType.GetParent() == owner
+	return d.EntField != nil && d.EntField.IsEnum() && d.PbField.Enum != nil &&
+		d.PbField.Enum.Desc.Parent() == d.PbField.Desc.Parent()
 }
 
 // IsProto3Optional reports whether the protobuf field is a proto3 optional
 // field, which entproto emits for nillable ent fields.
 func (d *FieldMappingDescriptor) IsProto3Optional() bool {
-	return d.PbFieldDescriptor.AsFieldDescriptorProto().GetProto3Optional()
-}
-
-// PbEnumValueConstName returns the Go constant name protoc-gen-go emits for the
-// protobuf enum value that corresponds to the ent enum value `value`. The
-// protobuf value descriptor is resolved through the entproto.Enum annotation's
-// configured number, so the name is read from the real descriptor instead of
-// being re-derived from naming conventions (which diverge for names such as
-// ip_v4 or api_v2). protoc-gen-go names a value nested in message M as
-// "M_<proto value name>", and enum value names are not camel-cased.
-func (d *FieldMappingDescriptor) PbEnumValueConstName(value string) (string, error) {
-	if d.EntField == nil {
-		return "", fmt.Errorf("entproto: enum field %q has no ent field mapping", d.PbFieldDescriptor.GetName())
-	}
-	enum := d.PbFieldDescriptor.GetEnumType()
-	if enum == nil {
-		return "", fmt.Errorf("entproto: field %q is not an enum", d.PbFieldDescriptor.GetName())
-	}
-	number, ok := EnumValueNumber(d.EntField, value)
-	if !ok {
-		return "", fmt.Errorf("entproto: ent enum value %q on field %q has no protobuf number annotation", value, d.EntField.Name)
-	}
-	vd := enum.FindValueByNumber(number)
-	if vd == nil {
-		return "", fmt.Errorf("entproto: proto enum %s has no value numbered %d (ent value %q)", enum.GetName(), number, value)
-	}
-	prefix := enum.GetName()
-	if md, ok := enum.GetParent().(*desc.MessageDescriptor); ok {
-		prefix = md.GetName()
-	}
-	return prefix + "_" + vd.GetName(), nil
+	return d.PbField.Desc.HasOptionalKeyword()
 }
 
 // IsProto3OptionalPointer reports whether protoc-gen-go represents this
 // proto3 optional field with a pointer. Optional bytes retain their native
 // []byte representation and use nil for absence.
 func (d *FieldMappingDescriptor) IsProto3OptionalPointer() bool {
-	return d.IsProto3Optional() && d.PbFieldDescriptor.GetType() != descriptorpb.FieldDescriptorProto_TYPE_BYTES
+	return d.IsProto3Optional() && d.PbField.Desc.Kind() != protoreflect.BytesKind
 }
 
-// EdgeIDPbStructField returns the Go struct field name of the ID field of the
-// entity this edge refers to, or "" if that entity has no single-field ID (a
-// view or an edge schema with a composite ID). It panics if the descriptor is
-// not an edge.
-func (d *FieldMappingDescriptor) EdgeIDPbStructField() string {
-	id := d.EntEdge.Type.ID
-	if id == nil {
-		return ""
+// PbEnumValueConstName returns the name of the Go constant protoc-gen-go
+// generates for the protobuf enum value that corresponds to the ent enum value.
+// It fails if value has no such constant or [FieldMappingDescriptor.IsEntEnum]
+// is false.
+func (d *FieldMappingDescriptor) PbEnumValueConstName(value string) (string, error) {
+	if !d.IsEntEnum() {
+		return "", fmt.Errorf("entproto: field %q has no enum generated by entproto", d.PbField.Desc.Name())
 	}
-	return camelCase(id.Name)
-}
-
-// EdgeIDPbStructFieldDesc returns the protobuf field descriptor for the ID
-// field of the message this edge refers to, or nil if that message has no
-// such field. It panics if the descriptor is not an edge.
-func (d *FieldMappingDescriptor) EdgeIDPbStructFieldDesc() *desc.FieldDescriptor {
-	id := d.EntEdge.Type.ID
-	if id == nil {
-		return nil
+	ann, err := enumAnnotation(d.EntField)
+	if err != nil {
+		return "", err
 	}
-	return d.ReferencedPbType.FindFieldByName(id.Name)
-}
-
-func (a *Adapter) mapFields(entType *gen.Type, pbType *desc.MessageDescriptor) (FieldMap, error) {
-	fieldByName := make(map[string]*gen.Field, len(entType.Fields)+1)
-	for _, fld := range fieldsWithID(entType) {
-		fieldByName[fld.Name] = fld
-	}
-	edgeByName := make(map[string]*gen.Edge, len(entType.Edges))
-	for _, edg := range entType.Edges {
-		edgeByName[edg.Name] = edg
-	}
-
-	m := make(map[string]*FieldMappingDescriptor, len(pbType.GetFields()))
-	for _, fld := range pbType.GetFields() {
-		fd := &FieldMappingDescriptor{
-			PbFieldDescriptor: fld,
-			IsIDField:         entType.ID != nil && fld.GetName() == entType.ID.Name,
-			IsEnumField:       fld.GetEnumType() != nil,
-		}
-		edg, isEdge := edgeByName[fld.GetName()]
-		if isEdge {
-			fd.IsEdgeField = true
-			fd.EntEdge = edg
-			referenced, err := a.GetMessageDescriptor(edg.Type.Name)
-			if err != nil {
-				return nil, err
+	if number, ok := ann.Options[value]; ok {
+		for _, v := range d.PbField.Enum.Values {
+			if int32(v.Desc.Number()) == number {
+				return v.GoIdent.GoName, nil
 			}
-			fd.ReferencedPbType = referenced
-		} else {
-			enf, ok := fieldByName[fld.GetName()]
-			if !ok {
-				return nil, fmt.Errorf("entproto: could not find field %q in %q", fld.GetName(), entType.Name)
-			}
-			fd.EntField = enf
-		}
-		m[fld.GetName()] = fd
-	}
-	return m, nil
-}
-
-// Is c an ASCII lower-case letter?
-func isASCIILower(c byte) bool {
-	return 'a' <= c && c <= 'z'
-}
-
-// Is c an ASCII digit?
-func isASCIIDigit(c byte) bool {
-	return '0' <= c && c <= '9'
-}
-
-// camelCase was copied from https://github.com/golang/protobuf/blob/v1.5.2/protoc-gen-go/generator/generator.go#L2648
-// camelCase returns the CamelCased name.
-// If there is an interior underscore followed by a lower case letter,
-// drop the underscore and convert the letter to upper case.
-// There is a remote possibility of this rewrite causing a name collision,
-// but it's so remote we're prepared to pretend it's nonexistent - since the
-// C++ generator lowercases names, it's extremely unlikely to have two fields
-// with different capitalizations.
-// In short, _my_field_name_2 becomes XMyFieldName_2.
-func camelCase(s string) string {
-	if s == "" {
-		return ""
-	}
-	t := make([]byte, 0, 32)
-	i := 0
-	if s[0] == '_' {
-		// Need a capital letter; drop the '_'.
-		t = append(t, 'X')
-		i++
-	}
-	// Invariant: if the next letter is lower case, it must be converted
-	// to upper case.
-	// That is, we process a word at a time, where words are marked by _ or
-	// upper case letter. Digits are treated as words.
-	for ; i < len(s); i++ {
-		c := s[i]
-		if c == '_' && i+1 < len(s) && isASCIILower(s[i+1]) {
-			continue // Skip the underscore in s.
-		}
-		if isASCIIDigit(c) {
-			t = append(t, c)
-			continue
-		}
-		// Assume we have a letter now - if not, it's a bogus identifier.
-		// The next word is a sequence of characters that must start upper case.
-		if isASCIILower(c) {
-			c ^= ' ' // Make it a capital letter.
-		}
-		t = append(t, c) // Guaranteed not lower case.
-		// Accept lower case sequence that follows.
-		for i+1 < len(s) && isASCIILower(s[i+1]) {
-			i++
-			t = append(t, s[i])
 		}
 	}
-	return string(t)
+	return "", fmt.Errorf("entproto: ent enum value %q of field %q has no protobuf enum value", value, d.EntField.Name)
 }

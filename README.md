@@ -1,10 +1,16 @@
 # entc-extensions
 
-Utilities that streamline using [ent](https://entgo.io) with protobuf. This repository is organized as a **multi-module monorepo** where each top-level directory is a standalone Go module.
+Utilities that streamline using [ent](https://entgo.io) with protobuf. The generators are packages of one Go module:
 
-## Modules
+```bash
+go get github.com/go-sphere/entc-extensions@latest
+```
 
-| Module                   | Description                                                                                                                                                                   |
+A program links only the packages it imports. Versions before the merge published each directory as its own module; remove those `require` lines (`entc-extensions/entproto`, `entc-extensions/entconv`, `entc-extensions/entcrud`) from `go.mod`, or Go reports an ambiguous import.
+
+## Packages
+
+| Package                  | Description                                                                                                                                                                   |
 |--------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [`entproto`](./entproto) | Fork of the original `entproto`. Strips out RPC/service generation and keeps only the schema-to-protobuf pipeline. Supports automatic annotations and proto3 optional fields. |
 | [`entconv`](./entconv)   | Generates type-safe conversion functions between Ent structs and protobuf structs.                                                                                            |

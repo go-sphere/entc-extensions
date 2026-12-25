@@ -50,9 +50,9 @@ func (*InvalidAnnotationError) Is(target error) bool {
 	return target == ErrInvalidAnnotation
 }
 
-// FieldNumberOverflowError reports a field or edge whose [Field] number does
+// FieldNumberOverflowError reports a field or edge whose annotation.Field number does
 // not fit in int32; Field holds the field or edge name. It is the conversion
-// error of the schema (see [Adapter.GetFileDescriptor]) and matches
+// error of the schema (see [Adapter.GetMessageDescriptor]) and matches
 // [ErrFieldNumberOverflow] with errors.Is.
 type FieldNumberOverflowError struct {
 	Schema string
@@ -73,7 +73,7 @@ func (*FieldNumberOverflowError) Is(target error) bool {
 
 // DuplicateFieldNumberError reports two fields or edges of one message that use
 // the same protobuf field number. It is the conversion error of that schema
-// (see [Adapter.GetFileDescriptor]) and matches [ErrDuplicateFieldNumber] with
+// (see [Adapter.GetMessageDescriptor]) and matches [ErrDuplicateFieldNumber] with
 // errors.Is.
 type DuplicateFieldNumberError struct {
 	Message string

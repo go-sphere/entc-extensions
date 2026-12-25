@@ -2,13 +2,11 @@ package bind
 
 import (
 	"errors"
-	"go/format"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-sphere/entc-extensions/entcrud/conf"
-	"github.com/go-sphere/entc-extensions/entcrud/internal/inspect"
 )
 
 type sourceEntity struct {
@@ -27,10 +25,18 @@ func BirthdayFromUnix(v int64) time.Time {
 	return time.Unix(v, 0)
 }
 
-func TestGenBindFunc_StrictTypeCheckReturnsStructuredError(t *testing.T) {
+// render returns the file that has only the bind function for action.
+func render(action any, entity *conf.EntityConf) (string, error) {
+	single := *entity
+	single.Actions = []any{action}
+	code, err := EntityFile("out", &single)
+	return string(code), err
+}
+
+func TestEntityFile_MismatchReturnsStructuredError(t *testing.T) {
 	entity := conf.NewEntity(sourceEntity{}, targetMessage{}, []any{createAction{}})
 
-	_, err := GenBindFunc(createAction{}, entity, nil, true)
+	_, err := render(createAction{}, entity)
 	if err == nil {
 		t.Fatal("expected type mismatch error")
 	}
@@ -54,19 +60,7 @@ func TestGenBindFunc_StrictTypeCheckReturnsStructuredError(t *testing.T) {
 	}
 }
 
-func TestGenBindFunc_NonStrictSkipsIncompatibleField(t *testing.T) {
-	entity := conf.NewEntity(sourceEntity{}, targetMessage{}, []any{createAction{}})
-
-	code, err := GenBindFunc(createAction{}, entity, nil, false)
-	if err != nil {
-		t.Fatalf("GenBindFunc failed: %v", err)
-	}
-	if strings.Contains(code, "SetBirthday") {
-		t.Fatalf("expected incompatible field to be skipped, got code:\n%s", code)
-	}
-}
-
-func TestGenBindFunc_CustomConverterOverridesMismatch(t *testing.T) {
+func TestEntityFile_CustomConverterOverridesMismatch(t *testing.T) {
 	entity := conf.NewEntity(
 		sourceEntity{},
 		targetMessage{},
@@ -74,16 +68,16 @@ func TestGenBindFunc_CustomConverterOverridesMismatch(t *testing.T) {
 		conf.WithCustomFieldConverter("birthday", BirthdayFromUnix),
 	)
 
-	code, err := GenBindFunc(createAction{}, entity, entity.CustomFieldConverters, true)
+	code, err := render(createAction{}, entity)
 	if err != nil {
-		t.Fatalf("GenBindFunc failed: %v", err)
+		t.Fatalf("EntityFile failed: %v", err)
 	}
 	if !strings.Contains(code, "SetBirthday") {
 		t.Fatalf("expected generated code to contain SetBirthday, got:\n%s", code)
 	}
 }
 
-func TestGenBindFunc_RejectsAnonymousCustomConverter(t *testing.T) {
+func TestEntityFile_RejectsAnonymousCustomConverter(t *testing.T) {
 	entity := conf.NewEntity(
 		sourceEntity{},
 		targetMessage{},
@@ -91,7 +85,7 @@ func TestGenBindFunc_RejectsAnonymousCustomConverter(t *testing.T) {
 		conf.WithCustomFieldConverter("birthday", func(v int64) time.Time { return time.Unix(v, 0) }),
 	)
 
-	_, err := GenBindFunc(createAction{}, entity, entity.CustomFieldConverters, true)
+	_, err := render(createAction{}, entity)
 	var mismatch *conf.TypeMismatchListError
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("expected TypeMismatchListError, got %T (%v)", err, err)
@@ -102,10 +96,10 @@ type pointerTargetMessage struct {
 	Birthday *string
 }
 
-func TestGenBindFunc_StrictTypeCheckRejectsIncompatiblePointer(t *testing.T) {
+func TestEntityFile_RejectsIncompatiblePointer(t *testing.T) {
 	entity := conf.NewEntity(sourceEntity{}, pointerTargetMessage{}, []any{createAction{}})
 
-	_, err := GenBindFunc(createAction{}, entity, nil, true)
+	_, err := render(createAction{}, entity)
 	var mismatch *conf.TypeMismatchListError
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("expected TypeMismatchListError, got %T (%v)", err, err)
@@ -126,15 +120,15 @@ func (nillableCreateAction) SetNickname(string)          {}
 func (nillableCreateAction) SetNillableNickname(*string) {}
 func (nillableCreateAction) ClearNickname()              {}
 
-func TestGenBindFunc_AcceptsMatchingOptionalPointer(t *testing.T) {
+func TestEntityFile_AcceptsMatchingOptionalPointer(t *testing.T) {
 	entity := conf.NewEntity(nillableSourceEntity{}, optionalTargetMessage{}, []any{nillableCreateAction{}})
 
-	code, err := GenBindFunc(nillableCreateAction{}, entity, nil, true)
+	code, err := render(nillableCreateAction{}, entity)
 	if err != nil {
-		t.Fatalf("GenBindFunc failed: %v", err)
+		t.Fatalf("EntityFile failed: %v", err)
 	}
-	if !strings.Contains(code, "SetNillableNickname(target.Nickname)") {
-		t.Fatalf("generated code does not preserve optional pointer:\n%s", code)
+	if !strings.Contains(code, "SetNickname(*target.Nickname)") {
+		t.Fatalf("generated code does not dereference the optional pointer:\n%s", code)
 	}
 }
 
@@ -150,19 +144,19 @@ type numericCreateAction struct{}
 
 func (numericCreateAction) SetAge(int) {}
 
-func TestGenBindFunc_DereferencesPointerBeforeNumericConversion(t *testing.T) {
+func TestEntityFile_DereferencesPointerBeforeNumericConversion(t *testing.T) {
 	entity := conf.NewEntity(numericSourceEntity{}, optionalNumericTargetMessage{}, []any{numericCreateAction{}})
 
-	code, err := GenBindFunc(numericCreateAction{}, entity, nil, true)
+	code, err := render(numericCreateAction{}, entity)
 	if err != nil {
-		t.Fatalf("GenBindFunc failed: %v", err)
+		t.Fatalf("EntityFile failed: %v", err)
 	}
 	if !strings.Contains(code, "SetAge(int(*target.Age))") {
 		t.Fatalf("generated code does not dereference the pointer before conversion:\n%s", code)
 	}
 }
 
-func TestBindFuncName(t *testing.T) {
+func TestFuncName(t *testing.T) {
 	cases := []struct {
 		action, source, want string
 	}{
@@ -174,15 +168,15 @@ func TestBindFuncName(t *testing.T) {
 		{"Upsert", "User", "Upsert"},
 	}
 	for _, c := range cases {
-		if got := bindFuncName(c.action, c.source); got != c.want {
-			t.Errorf("bindFuncName(%q,%q) = %q, want %q", c.action, c.source, got, c.want)
+		if got := funcName(c.action, c.source); got != c.want {
+			t.Errorf("funcName(%q, %q) = %q, want %q", c.action, c.source, got, c.want)
 		}
 	}
 }
 
-func TestCreateOptionsFileRewritesOnlyPackageDeclaration(t *testing.T) {
-	got := CreateOptionsFile("entbind")
-	if !strings.HasPrefix(got, "// Code generated by Sphere. DO NOT EDIT.\npackage entbind\n") {
+func TestOptionsFile_RewritesPackageDeclaration(t *testing.T) {
+	got := string(OptionsFile("entbind"))
+	if !strings.HasPrefix(got, "// Code generated by entcrud. DO NOT EDIT.\npackage entbind\n") {
 		t.Fatalf("generated file does not start with rewritten package declaration:\n%s", got)
 	}
 	if strings.Contains(got, "package bind") {
@@ -198,14 +192,14 @@ type noFieldsAction struct{}
 
 func (noFieldsAction) SetName(string) {}
 
-// TestGenBindFunc_NoBindableFieldsOmitsUnusedOption ensures an entity whose
+// TestEntityFile_NoBindableFieldsOmitsUnusedOption ensures an entity whose
 // target shares no field with the source does not emit an unused `option`
 // variable (which would fail to compile).
-func TestGenBindFunc_NoBindableFieldsOmitsUnusedOption(t *testing.T) {
+func TestEntityFile_NoBindableFieldsOmitsUnusedOption(t *testing.T) {
 	entity := conf.NewEntity(noFieldsSource{}, noFieldsTarget{}, []any{noFieldsAction{}})
-	code, err := GenBindFunc(noFieldsAction{}, entity, nil, true)
+	code, err := render(noFieldsAction{}, entity)
 	if err != nil {
-		t.Fatalf("GenBindFunc failed: %v", err)
+		t.Fatalf("EntityFile failed: %v", err)
 	}
 	if strings.Contains(code, "option := NewBindOptions") {
 		t.Fatalf("generated code declares unused option variable:\n%s", code)
@@ -233,10 +227,10 @@ func (enumCreateAction) SetStatus(entStatus) {}
 
 // Go accepts the int → string conversion, but it yields the code point's rune
 // ("\x01"), so a proto enum bound to an ent string enum must be a mismatch.
-func TestGenBindFunc_StrictTypeCheckRejectsIntegerToString(t *testing.T) {
+func TestEntityFile_RejectsIntegerToString(t *testing.T) {
 	entity := conf.NewEntity(enumSourceEntity{}, enumTargetMessage{}, []any{enumCreateAction{}})
 
-	_, err := GenBindFunc(enumCreateAction{}, entity, nil, true)
+	_, err := render(enumCreateAction{}, entity)
 	var mismatch *conf.TypeMismatchListError
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("expected TypeMismatchListError, got %T (%v)", err, err)
@@ -264,35 +258,6 @@ type metaUpdateAction struct{}
 
 func (metaUpdateAction) SetMeta(*metaPayload) {}
 func (metaUpdateAction) ClearMeta()           {}
-
-func TestGenBindFunc_SingularPointerFieldPreservesPointer(t *testing.T) {
-	createEntity := conf.NewEntity(metaSourceEntity{}, metaTargetMessage{}, []any{metaCreateAction{}})
-	createCode, err := GenBindFunc(metaCreateAction{}, createEntity, nil, true)
-	if err != nil {
-		t.Fatalf("GenBindFunc create failed: %v", err)
-	}
-	if strings.Contains(createCode, "*target.Meta") {
-		t.Fatalf("singular pointer field should not be dereferenced:\n%s", createCode)
-	}
-	if !strings.Contains(createCode, "source.SetMeta(target.Meta)") {
-		t.Fatalf("expected direct SetMeta(target.Meta):\n%s", createCode)
-	}
-	if !strings.Contains(createCode, "option.CanSetZero(") || !strings.Contains(createCode, "target.Meta != nil") {
-		t.Fatalf("expected CanSetZero check on singular pointer field:\n%s", createCode)
-	}
-
-	updateEntity := conf.NewEntity(metaSourceEntity{}, metaTargetMessage{}, []any{metaUpdateAction{}})
-	updateCode, err := GenBindFunc(metaUpdateAction{}, updateEntity, nil, true)
-	if err != nil {
-		t.Fatalf("GenBindFunc update failed: %v", err)
-	}
-	if !strings.Contains(updateCode, "target.Meta == nil && option.ClearOnNil(") || !strings.Contains(updateCode, "source.ClearMeta()") {
-		t.Fatalf("expected ClearOnNil handling on singular pointer field:\n%s", updateCode)
-	}
-	if !strings.Contains(updateCode, "source.SetMeta(target.Meta)") {
-		t.Fatalf("expected direct SetMeta(target.Meta) in update:\n%s", updateCode)
-	}
-}
 
 type customOptEntity struct {
 	Birthday         time.Time
@@ -323,7 +288,7 @@ func (customOptUpdate) ClearMeta()                             {}
 
 func MetaPtrPassThrough(m *metaPayload) *metaPayload { return m }
 
-func TestGenBindFunc_CustomConverterHonorsCanSetZeroAndClearOnNil(t *testing.T) {
+func TestEntityFile_CustomConverterHonorsCanSetZeroAndClearOnNil(t *testing.T) {
 	entity := conf.NewEntity(
 		customOptEntity{},
 		customOptTarget{},
@@ -333,17 +298,17 @@ func TestGenBindFunc_CustomConverterHonorsCanSetZeroAndClearOnNil(t *testing.T) 
 		conf.WithCustomFieldConverter("meta", MetaPtrPassThrough),
 	)
 
-	createCode, err := GenBindFunc(customOptCreate{}, entity, entity.CustomFieldConverters, true)
+	createCode, err := render(customOptCreate{}, entity)
 	if err != nil {
-		t.Fatalf("GenBindFunc create failed: %v", err)
+		t.Fatalf("EntityFile create failed: %v", err)
 	}
 	if !strings.Contains(createCode, "if option.CanSetZero(customoptentity.FieldBirthday) || target.Birthday != 0 {") {
 		t.Fatalf("non-pointer Create custom converter must honor CanSetZero:\n%s", createCode)
 	}
 
-	updateCode, err := GenBindFunc(customOptUpdate{}, entity, entity.CustomFieldConverters, true)
+	updateCode, err := render(customOptUpdate{}, entity)
 	if err != nil {
-		t.Fatalf("GenBindFunc update failed: %v", err)
+		t.Fatalf("EntityFile update failed: %v", err)
 	}
 	if !strings.Contains(updateCode, "if target.OptionalBirthday == nil && option.ClearOnNil(customoptentity.FieldOptionalBirthday)") ||
 		!strings.Contains(updateCode, "source.ClearOptionalBirthday()") {
@@ -351,31 +316,6 @@ func TestGenBindFunc_CustomConverterHonorsCanSetZeroAndClearOnNil(t *testing.T) 
 	}
 	if !strings.Contains(updateCode, "MetaPtrPassThrough(target.Meta)") {
 		t.Fatalf("pointer-accepting custom converter must receive target.Meta without dereference:\n%s", updateCode)
-	}
-}
-
-func TestGenBindFuncWithResolver_UsesResolvedAliases(t *testing.T) {
-	entity := conf.NewEntity(
-		sourceEntity{},
-		targetMessage{},
-		[]any{createAction{}},
-		conf.WithCustomFieldConverter("birthday", BirthdayFromUnix),
-	)
-	resolver := inspect.NewImportResolver("source", "target", "options", "option")
-	resolver.Resolve("github.com/go-sphere/entc-extensions/entcrud/internal/bind", "bind")
-	// Simulate subpackage colliding with an earlier target package of the same name.
-	resolver.Resolve("example.com/other/sourceentity", "sourceentity")
-	resolver.Resolve("github.com/go-sphere/entc-extensions/entcrud/internal/bind/sourceentity", "sourceentity")
-
-	code, err := GenBindFuncWithResolver(createAction{}, entity, entity.CustomFieldConverters, true, resolver)
-	if err != nil {
-		t.Fatalf("GenBindFuncWithResolver failed: %v", err)
-	}
-	if !strings.Contains(code, "sourceentity2.FieldBirthday") {
-		t.Fatalf("expected disambiguated subpackage alias sourceentity2, got:\n%s", code)
-	}
-	if _, err := format.Source([]byte("package out\n" + code)); err != nil {
-		t.Fatalf("generated function failed gofmt: %v\n%s", err, code)
 	}
 }
 
@@ -428,11 +368,11 @@ func (taggedAcronymUpdateOne) ClearIPV4()        {}
 func (taggedAcronymUpdateOne) SetHTTPURL(string) {}
 func (taggedAcronymUpdateOne) SetS3Key(string)   {}
 
-func TestGenBindFunc_AcronymAndDigitFieldsViaTags(t *testing.T) {
+func TestEntityFile_AcronymAndDigitFieldsViaTags(t *testing.T) {
 	// Without a custom converter, IPV4 <-> IpV4 must still be matched via tags and
-	// rejected by strict type checking rather than silently skipped.
+	// rejected rather than silently skipped.
 	unconverted := conf.NewEntity(taggedAcronymSource{}, taggedAcronymTarget{}, []any{taggedAcronymCreate{}})
-	_, err := GenBindFunc(taggedAcronymCreate{}, unconverted, nil, true)
+	_, err := render(taggedAcronymCreate{}, unconverted)
 	var mismatch *conf.TypeMismatchListError
 	if !errors.As(err, &mismatch) {
 		t.Fatalf("expected TypeMismatchListError for IPV4 <-> IpV4, got %T (%v)", err, err)
@@ -449,9 +389,9 @@ func TestGenBindFunc_AcronymAndDigitFieldsViaTags(t *testing.T) {
 		conf.WithCustomFieldConverter("ip_v4", ConvertPBIPV4),
 		conf.WithCustomFieldConverter("s3_key", NormalizeS3Key),
 	)
-	code, err := GenBindFunc(taggedAcronymCreate{}, entity, entity.CustomFieldConverters, true)
+	code, err := render(taggedAcronymCreate{}, entity)
 	if err != nil {
-		t.Fatalf("GenBindFunc create failed: %v", err)
+		t.Fatalf("EntityFile create failed: %v", err)
 	}
 	for _, want := range []string{
 		"SetIPV4(bind.ConvertPBIPV4(target.IpV4))",
@@ -462,9 +402,6 @@ func TestGenBindFunc_AcronymAndDigitFieldsViaTags(t *testing.T) {
 			t.Fatalf("generated code missing %q:\n%s", want, code)
 		}
 	}
-	if _, err := format.Source([]byte("package out\n" + code)); err != nil {
-		t.Fatalf("generated create function failed gofmt: %v\n%s", err, code)
-	}
 
 	// Optional pointer target emits both ClearIPV4 and dereferenced SetIPV4.
 	optEntity := conf.NewEntity(
@@ -473,9 +410,9 @@ func TestGenBindFunc_AcronymAndDigitFieldsViaTags(t *testing.T) {
 		[]any{taggedAcronymUpdateOne{}},
 		conf.WithCustomFieldConverter("ip_v4", ConvertPBIPV4),
 	)
-	optCode, err := GenBindFunc(taggedAcronymUpdateOne{}, optEntity, optEntity.CustomFieldConverters, true)
+	optCode, err := render(taggedAcronymUpdateOne{}, optEntity)
 	if err != nil {
-		t.Fatalf("GenBindFunc optional update failed: %v", err)
+		t.Fatalf("EntityFile optional update failed: %v", err)
 	}
 	for _, want := range []string{
 		"source.ClearIPV4()",
@@ -497,9 +434,9 @@ func TestGenBindFunc_AcronymAndDigitFieldsViaTags(t *testing.T) {
 		conf.WithCustomFieldConverter("ipv4", ConvertPBIPV4),
 		conf.WithCustomFieldConverter("s3key", NormalizeS3Key),
 	)
-	fallbackCode, err := GenBindFunc(taggedAcronymCreate{}, fallbackEntity, fallbackEntity.CustomFieldConverters, true)
+	fallbackCode, err := render(taggedAcronymCreate{}, fallbackEntity)
 	if err != nil {
-		t.Fatalf("GenBindFunc fallback failed: %v", err)
+		t.Fatalf("EntityFile fallback failed: %v", err)
 	}
 	for _, want := range []string{
 		"SetIPV4(bind.ConvertPBIPV4(target.IPV4))",
@@ -522,9 +459,9 @@ func TestGenBindFunc_AcronymAndDigitFieldsViaTags(t *testing.T) {
 			[]any{taggedAcronymCreate{}},
 			conf.WithIgnoreFields(ignoreList...),
 		)
-		ignoredCode, err := GenBindFunc(taggedAcronymCreate{}, ignoredEntity, nil, true)
+		ignoredCode, err := render(taggedAcronymCreate{}, ignoredEntity)
 		if err != nil {
-			t.Fatalf("GenBindFunc with ignore %v failed: %v", ignoreList, err)
+			t.Fatalf("EntityFile with ignore %v failed: %v", ignoreList, err)
 		}
 		for _, forbidden := range []string{"SetIPV4", "SetHTTPURL", "SetS3Key"} {
 			if strings.Contains(ignoredCode, forbidden) {
@@ -556,7 +493,7 @@ func (sliceAction) ClearBlob()       {}
 
 func ConvertBlob(v []byte) []byte { return v }
 
-func TestGenBindFunc_NilSlices(t *testing.T) {
+func TestEntityFile_NilSlices(t *testing.T) {
 	const clearBlob = `if target.Blob == nil && option.ClearOnNil(slicesource.FieldBlob) {
 			source.ClearBlob()
 		} else if target.Blob != nil {
@@ -585,17 +522,13 @@ func TestGenBindFunc_NilSlices(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			entity := conf.NewEntity(sliceSource{}, sliceTarget{}, []any{sliceAction{}}, tt.opts...)
-			code, err := GenBindFunc(sliceAction{}, entity, entity.CustomFieldConverters, true)
+			code, err := render(sliceAction{}, entity)
 			if err != nil {
-				t.Fatalf("GenBindFunc failed: %v", err)
-			}
-			formatted, err := format.Source([]byte("package bind\n" + code))
-			if err != nil {
-				t.Fatalf("generated code does not parse: %v\n%s", err, code)
+				t.Fatalf("EntityFile failed: %v", err)
 			}
 			for _, want := range tt.want {
-				if !strings.Contains(string(formatted), want) {
-					t.Errorf("generated code is missing:\n%s\ngot:\n%s", want, formatted)
+				if !strings.Contains(code, want) {
+					t.Errorf("generated code is missing:\n%s\ngot:\n%s", want, code)
 				}
 			}
 		})
@@ -608,5 +541,129 @@ func TestEmptyIfNil(t *testing.T) {
 	}
 	if got := emptyIfNil([]string{"a"}); len(got) != 1 || got[0] != "a" {
 		t.Errorf("emptyIfNil([a]) = %#v, want it unchanged", got)
+	}
+}
+
+func TestOptions_CanSetField(t *testing.T) {
+	tests := []struct {
+		name string
+		opts []Option
+		want string
+	}{
+		{"none", nil, "abc"},
+		{"ignore", []Option{IgnoreField("a"), IgnoreField("b")}, "c"},
+		{"keep", []Option{KeepFieldsOnly("a"), KeepFieldsOnly("b")}, "ab"},
+		{"keep nothing", []Option{KeepFieldsOnly()}, ""},
+		{"ignore wins over keep", []Option{KeepFieldsOnly("a", "b"), IgnoreField("b", "c")}, "a"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := NewBindOptions(tt.opts...)
+			var got string
+			for _, field := range []string{"a", "b", "c"} {
+				if o.CanSetField(field) {
+					got += field
+				}
+			}
+			if got != tt.want {
+				t.Errorf("settable fields = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEntityFile_AbsentMessageIsNotSet(t *testing.T) {
+	entity := conf.NewEntity(metaSourceEntity{}, metaTargetMessage{}, nil)
+	for _, tt := range []struct {
+		action any
+		want   string
+	}{
+		{metaCreateAction{}, "\tif target.Meta != nil {\n\t\t\tsource.SetMeta(target.Meta)"},
+		{metaUpdateAction{}, "source.ClearMeta()\n\t\t} else if target.Meta != nil {\n\t\t\tsource.SetMeta(target.Meta)"},
+	} {
+		code, err := render(tt.action, entity)
+		if err != nil {
+			t.Fatalf("EntityFile failed: %v", err)
+		}
+		if !strings.Contains(code, tt.want) {
+			t.Errorf("generated code for %T is missing:\n%s\ngot:\n%s", tt.action, tt.want, code)
+		}
+	}
+}
+
+type otherPayload metaPayload
+
+type otherMetaTarget struct{ Meta *otherPayload }
+
+// A conversion to a pointer type needs parentheses: *T(x) dereferences T(x).
+func TestEntityFile_PointerConversion(t *testing.T) {
+	code, err := render(metaCreateAction{}, conf.NewEntity(metaSourceEntity{}, otherMetaTarget{}, nil))
+	if err != nil {
+		t.Fatalf("EntityFile failed: %v", err)
+	}
+	if want := "source.SetMeta((*bind.metaPayload)(target.Meta))"; !strings.Contains(code, want) {
+		t.Errorf("generated code is missing %q:\n%s", want, code)
+	}
+}
+
+func TestEntityFile_InvalidConfig(t *testing.T) {
+	actions := []any{createAction{}}
+	tests := []struct {
+		name   string
+		entity *conf.EntityConf
+		want   string
+	}{
+		{"no target", conf.NewEntity(sourceEntity{}, nil, actions), "needs structs"},
+		{"nil action", conf.NewEntity(sourceEntity{}, targetMessage{}, []any{nil}), "nil action"},
+		{
+			"unknown ignored field",
+			conf.NewEntity(sourceEntity{}, targetMessage{}, actions, conf.WithIgnoreFields("birthdate")),
+			`has a field "birthdate"`,
+		},
+		{
+			"converter for unknown field",
+			conf.NewEntity(sourceEntity{}, targetMessage{}, actions, conf.WithCustomFieldConverter("birthdate", BirthdayFromUnix)),
+			`has no field "birthdate"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := EntityFile("out", tt.entity); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("EntityFile error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestEntityFile_IgnoreFieldThatOnlyTheMessageHas(t *testing.T) {
+	type message struct {
+		Birthday int64
+		Friends  []*metaPayload
+	}
+	entity := conf.NewEntity(sourceEntity{}, message{}, []any{createAction{}},
+		conf.WithIgnoreFields("friends"), conf.WithIgnoreFields("birthday"))
+	code, err := render(entity.Actions[0], entity)
+	if err != nil {
+		t.Fatalf("EntityFile failed: %v", err)
+	}
+	if strings.Contains(code, "SetBirthday") {
+		t.Errorf("both WithIgnoreFields must apply:\n%s", code)
+	}
+}
+
+type (
+	uuidEntity   struct{ Token [16]byte }
+	bytesMessage struct{ Token []byte }
+	uuidAction   struct{}
+)
+
+func (uuidAction) SetToken([16]byte) {}
+
+// Go converts a slice to an array but panics if the slice is too short, and
+// this one comes from a request.
+func TestEntityFile_RejectsSliceToArray(t *testing.T) {
+	_, err := render(uuidAction{}, conf.NewEntity(uuidEntity{}, bytesMessage{}, nil))
+	if _, ok := errors.AsType[*conf.TypeMismatchListError](err); !ok {
+		t.Fatalf("error = %v, want *conf.TypeMismatchListError", err)
 	}
 }

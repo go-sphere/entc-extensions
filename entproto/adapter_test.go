@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,75 +13,47 @@ import (
 	"entgo.io/ent/entc/gen"
 	"entgo.io/ent/entc/load"
 	"entgo.io/ent/schema/field"
+	"github.com/go-sphere/entc-extensions/entproto/annotation"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-func TestToProtoMessageDescriptor_PreservesExistingIDAnnotations(t *testing.T) {
-	id := &gen.Field{
-		Name:        "id",
-		Type:        &field.TypeInfo{Type: field.TypeInt},
-		UserDefined: false,
-		Annotations: map[string]any{"ExistingKey": "keep-me"},
+// imports returns the imports of the file called name.
+func imports(t *testing.T, a *Adapter, name string) []string {
+	t.Helper()
+	fd, ok := a.GeneratedFileDescriptors()[name]
+	if !ok {
+		t.Fatalf("no generated file %s", name)
 	}
-	node := &gen.Type{
-		Name:        "Demo",
-		ID:          id,
-		Fields:      []*gen.Field{},
-		Edges:       []*gen.Edge{},
-		Annotations: map[string]any{MessageAnnotation: Message()},
+	var paths []string
+	for i := range fd.Imports().Len() {
+		paths = append(paths, fd.Imports().Get(i).Path())
 	}
-	a := &Adapter{}
-
-	message, err := a.toProtoMessageDescriptor(node)
-	if err != nil {
-		t.Fatalf("toProtoMessageDescriptor returned error: %v", err)
-	}
-	if got := id.Annotations["ExistingKey"]; got != "keep-me" {
-		t.Fatalf("existing ID annotation lost, got=%v", got)
-	}
-	if _, ok := id.Annotations[FieldAnnotation]; ok {
-		t.Fatal("default ID field annotation must not be written back to the input graph")
-	}
-	if len(message.Field) == 0 || message.Field[0].GetNumber() != IDFieldNumber {
-		t.Fatalf("generated ID field number = %v, want %d", message.Field[0].GetNumber(), IDFieldNumber)
-	}
+	return paths
 }
 
-func TestToProtoMessageDescriptor_NillableFieldUsesProto3Optional(t *testing.T) {
-	nickname := &gen.Field{
-		Name:        "nickname",
-		Type:        &field.TypeInfo{Type: field.TypeString},
-		Nillable:    true,
-		Annotations: map[string]any{FieldAnnotation: Field(2)},
+// fieldByName returns the field of md called name.
+func fieldByName(t *testing.T, md protoreflect.MessageDescriptor, name protoreflect.Name) protoreflect.FieldDescriptor {
+	t.Helper()
+	fd := md.Fields().ByName(name)
+	if fd == nil {
+		t.Fatalf("message %s has no field %s", md.Name(), name)
 	}
-	node := &gen.Type{
-		Name: "User",
-		ID: &gen.Field{
-			Name:        "id",
-			Type:        &field.TypeInfo{Type: field.TypeInt64},
-			UserDefined: true,
-			Annotations: map[string]any{FieldAnnotation: Field(1)},
-		},
-		Fields:      []*gen.Field{nickname},
-		Annotations: map[string]any{MessageAnnotation: Message()},
-	}
-
-	message, err := (&Adapter{}).toProtoMessageDescriptor(node)
-	if err != nil {
-		t.Fatalf("toProtoMessageDescriptor failed: %v", err)
-	}
-	protoField := message.Field[1]
-	if !protoField.GetProto3Optional() {
-		t.Fatal("nillable field is not marked proto3 optional")
-	}
-	if protoField.OneofIndex == nil || len(message.OneofDecl) != 1 || message.OneofDecl[0].GetName() != "_nickname" {
-		t.Fatalf("invalid synthetic oneof for optional field: field=%v oneofs=%v", protoField, message.OneofDecl)
-	}
+	return fd
 }
 
-func TestLoadAdapter_DedupesCrossPackageDependencies(t *testing.T) {
-	schemaPath := "./testdata/schema/multipkg"
+// mapping returns the mapping of the field called name.
+func mapping(t *testing.T, m FieldMap, name string) *FieldMappingDescriptor {
+	t.Helper()
+	d, ok := m[name]
+	if !ok {
+		t.Fatalf("field map has no field %s", name)
+	}
+	return d
+}
+
+func loadGraph(t *testing.T, schemaPath string) *gen.Graph {
+	t.Helper()
 	g, err := entc.LoadGraph(schemaPath, &gen.Config{
 		Target:  filepath.Join(t.TempDir(), "ent"),
 		IDType:  &field.TypeInfo{Type: field.TypeInt64},
@@ -89,207 +62,104 @@ func TestLoadAdapter_DedupesCrossPackageDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadGraph failed: %v", err)
 	}
+	return g
+}
 
-	a, err := LoadAdapter(g)
+func TestLoadAdapter_DoesNotModifyGraph(t *testing.T) {
+	node := testType("Demo", annotation.Message(), nil, nil)
+	node.ID.Annotations = map[string]any{"ExistingKey": "keep-me"}
+	md, err := loadTestAdapter(t, node).GetMessageDescriptor("Demo")
+	if err != nil {
+		t.Fatalf("GetMessageDescriptor failed: %v", err)
+	}
+	if got := fieldByName(t, md, "id").Number(); got != IDFieldNumber {
+		t.Errorf("ID field number = %d, want %d", got, IDFieldNumber)
+	}
+	if len(node.ID.Annotations) != 1 || node.ID.Annotations["ExistingKey"] != "keep-me" {
+		t.Errorf("ID annotations changed to %v", node.ID.Annotations)
+	}
+}
+
+func TestLoadAdapter_NillableFieldIsProto3Optional(t *testing.T) {
+	md, err := loadTestAdapter(t, testType("User", annotation.Message(), []*gen.Field{
+		{
+			Name: "nickname", Type: &field.TypeInfo{Type: field.TypeString}, Nillable: true,
+			Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
+		},
+		{
+			Name: "tags", Type: &field.TypeInfo{Type: field.TypeJSON, Ident: "[]string"}, Nillable: true,
+			Annotations: map[string]any{FieldAnnotation: annotation.Field(3)},
+		},
+	}, nil)).GetMessageDescriptor("User")
+	if err != nil {
+		t.Fatalf("GetMessageDescriptor failed: %v", err)
+	}
+	if !fieldByName(t, md, "nickname").HasOptionalKeyword() {
+		t.Error("nillable field is not proto3 optional")
+	}
+	if fieldByName(t, md, "tags").HasOptionalKeyword() {
+		t.Error("repeated field is proto3 optional")
+	}
+}
+
+func TestLoadAdapter_ImportsEachFileOnce(t *testing.T) {
+	a, err := LoadAdapter(loadGraph(t, "./testdata/schema/multipkg"))
 	if err != nil {
 		t.Fatalf("LoadAdapter failed: %v", err)
 	}
-
-	fd, err := a.GetFileDescriptor("Group")
-	if err != nil {
-		t.Fatalf("GetFileDescriptor(Group) failed: %v", err)
+	if got, want := imports(t, a, "acme/group/v1/v1.proto"), []string{"acme/user/v1/v1.proto"}; !slices.Equal(got, want) {
+		t.Errorf("imports = %v, want %v", got, want)
 	}
+}
 
-	deps := fd.GetDependencies()
-	if len(deps) != 1 {
-		t.Fatalf("dependency count=%d, want 1; deps=%v", len(deps), deps)
-	}
-	const want = "acme/user/v1/v1.proto"
-	if deps[0].GetName() != want {
-		t.Fatalf("dependency=%q, want %q", deps[0].GetName(), want)
+func TestLoadAdapter_ImportCycle(t *testing.T) {
+	a := testType("A", annotation.Message(annotation.PackageName("acme.a")), nil, nil)
+	b := testType("B", annotation.Message(annotation.PackageName("acme.b")), nil, nil)
+	a.Edges = []*gen.Edge{{Name: "b", Type: b, Annotations: map[string]any{FieldAnnotation: annotation.Field(2)}}}
+	b.Edges = []*gen.Edge{{Name: "a", Type: a, Annotations: map[string]any{FieldAnnotation: annotation.Field(2)}}}
+	_, err := LoadAdapter(&gen.Graph{Nodes: []*gen.Type{a, b}, Config: &gen.Config{Package: "example.com/app/ent"}})
+	if want := "acme/a/a.proto -> acme/b/b.proto -> acme/a/a.proto"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("LoadAdapter error = %v, want it to contain %q", err, want)
 	}
 }
 
 func TestLoadAdapter_MessageField(t *testing.T) {
-	resetCustomTypeRegistry()
-	t.Cleanup(resetCustomTypeRegistry)
-
-	schemaPath := "./testdata/schema/customtype"
-	g, err := entc.LoadGraph(schemaPath, &gen.Config{
-		Target:  filepath.Join(t.TempDir(), "ent"),
-		IDType:  &field.TypeInfo{Type: field.TypeInt64},
-		Package: "github.com/go-sphere/entc-extensions/entproto/testdata/ent",
-	})
-	if err != nil {
-		t.Fatalf("LoadGraph failed: %v", err)
-	}
-
-	a, err := LoadAdapter(g)
+	a, err := LoadAdapter(loadGraph(t, "./testdata/schema/customtype"))
 	if err != nil {
 		t.Fatalf("LoadAdapter failed: %v", err)
 	}
-
-	fd, err := a.GetFileDescriptor("Admin")
+	md, err := a.GetMessageDescriptor("Admin")
 	if err != nil {
-		t.Fatalf("GetFileDescriptor(Admin) failed: %v", err)
+		t.Fatalf("GetMessageDescriptor(Admin) failed: %v", err)
 	}
-
-	const stubFile = "google/protobuf/timestamp.proto"
-	deps := fd.GetDependencies()
-	if len(deps) != 1 {
-		t.Fatalf("dependency count=%d, want 1; deps=%v", len(deps), deps)
+	const external = "google/protobuf/timestamp.proto"
+	if got := imports(t, a, "entpb/entpb.proto"); !slices.Equal(got, []string{external}) {
+		t.Errorf("imports = %v, want %v", got, external)
 	}
-	if got := deps[0].GetName(); got != stubFile {
-		t.Fatalf("dependency=%q, want %q", got, stubFile)
+	if got := fieldByName(t, md, "ts").Message().FullName(); got != "google.protobuf.Timestamp" {
+		t.Errorf("type of ts = %q, want google.protobuf.Timestamp", got)
 	}
-
-	msg := fd.FindMessage(fd.GetPackage() + ".Admin")
-	if msg == nil {
-		t.Fatalf("could not find Admin message in %s", fd.GetName())
-	}
-	tsField := msg.FindFieldByName("ts")
-	if tsField == nil {
-		t.Fatalf("Admin.ts field not found")
-	}
-	if gotType := tsField.AsFieldDescriptorProto().GetType(); gotType != descriptorpb.FieldDescriptorProto_TYPE_MESSAGE {
-		t.Fatalf("ts field type=%v, want TYPE_MESSAGE", gotType)
-	}
-	if gotName := tsField.AsFieldDescriptorProto().GetTypeName(); gotName != ".google.protobuf.Timestamp" {
-		t.Fatalf("ts field type_name=%q, want %q", gotName, ".google.protobuf.Timestamp")
-	}
-
-	if _, ext := a.GeneratedFileDescriptors()[stubFile]; ext {
-		t.Fatalf("generated descriptors should not include the stub file %s", stubFile)
-	}
-	if _, all := a.AllFileDescriptors()[stubFile]; !all {
-		t.Fatalf("AllFileDescriptors should still expose the stub for linking; missing %s", stubFile)
-	}
-	if _, global := lookupRegisteredCustomType("google.protobuf.Timestamp"); global {
-		t.Fatal("LoadAdapter must not write MessageField types to the process-wide registry")
+	if _, generated := a.GeneratedFileDescriptors()[external]; generated {
+		t.Errorf("GeneratedFileDescriptors contains %s, which entproto does not own", external)
 	}
 }
 
-func TestRegisterCustomType_FromMessage(t *testing.T) {
-	resetCustomTypeRegistry()
-	t.Cleanup(resetCustomTypeRegistry)
-
-	RegisterCustomType(&timestamppb.Timestamp{})
-
-	entry, ok := lookupRegisteredCustomType("google.protobuf.Timestamp")
+func TestLoadAdapter_FailedSchemaReferencedByFieldReturnsRootCause(t *testing.T) {
+	b := testType("B", annotation.Message(), []*gen.Field{{
+		Name: "blob", Type: &field.TypeInfo{Type: field.TypeJSON, Ident: "map[string]any"},
+		Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
+	}}, nil)
+	a := testType("A", annotation.Message(), []*gen.Field{{
+		Name: "bref", Type: &field.TypeInfo{Type: field.TypeInt},
+		Annotations: map[string]any{FieldAnnotation: annotation.Field(3,
+			annotation.Type(descriptorpb.FieldDescriptorProto_TYPE_MESSAGE),
+			annotation.TypeName("entpb.B"),
+		)},
+	}}, nil)
+	_, err := LoadAdapter(&gen.Graph{Nodes: []*gen.Type{a, b}, Config: &gen.Config{Package: "example.com/app/ent"}})
+	dangling, ok := errors.AsType[*DanglingReferenceError](err)
 	if !ok {
-		t.Fatalf("expected google.protobuf.Timestamp to be registered")
-	}
-	if entry.ProtoFile != "google/protobuf/timestamp.proto" {
-		t.Fatalf("ProtoFile=%q, want google/protobuf/timestamp.proto", entry.ProtoFile)
-	}
-	if entry.ProtoPackage != "google.protobuf" || entry.Path != "Timestamp" || entry.Enum {
-		t.Fatalf("entry=%+v, want pkg=google.protobuf name=Timestamp", entry)
-	}
-
-	// Re-registering with the same descriptor is a no-op.
-	RegisterCustomType(&timestamppb.Timestamp{})
-
-	// Lookup also accepts a leading dot.
-	if _, ok := lookupRegisteredCustomType(".google.protobuf.Timestamp"); !ok {
-		t.Fatalf("lookup with leading dot failed")
-	}
-}
-
-func TestRegisterCustomType_NilPanics(t *testing.T) {
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatalf("expected panic on nil message")
-		}
-	}()
-	RegisterCustomType(nil)
-}
-
-func TestAddCustomTypeToStub_AggregatesTopLevelAndNestedMessages(t *testing.T) {
-	files := map[string]*descriptorpb.FileDescriptorProto{}
-	entries := []customTypeEntry{
-		{ProtoFile: "shared/v1/types.proto", ProtoPackage: "shared.v1", Path: "User"},
-		{ProtoFile: "shared/v1/types.proto", ProtoPackage: "shared.v1", Path: "Address"},
-		{ProtoFile: "shared/v1/types.proto", ProtoPackage: "shared.v1", Path: "Outer.Inner"},
-		{ProtoFile: "shared/v1/types.proto", ProtoPackage: "shared.v1", Path: "Status", Enum: true},
-		{ProtoFile: "shared/v1/types.proto", ProtoPackage: "shared.v1", Path: "Outer.Kind", Enum: true},
-	}
-	for _, entry := range entries {
-		if err := addCustomTypeToStub(files, entry); err != nil {
-			t.Fatalf("add custom type %+v: %v", entry, err)
-		}
-	}
-
-	stub := files["shared/v1/types.proto"]
-	if stub == nil {
-		t.Fatal("missing aggregated stub")
-	}
-	if len(stub.MessageType) != 3 {
-		t.Fatalf("top-level messages = %d, want 3", len(stub.MessageType))
-	}
-	outer := findMessage(stub.MessageType, "Outer")
-	if outer == nil || findMessage(outer.NestedType, "Inner") == nil {
-		t.Fatalf("nested message Outer.Inner missing from stub: %v", stub)
-	}
-	if len(stub.EnumType) != 1 || stub.EnumType[0].GetName() != "Status" || len(stub.EnumType[0].Value) != 1 {
-		t.Fatalf("top-level enum Status missing from stub: %v", stub.EnumType)
-	}
-	if len(outer.EnumType) != 1 || outer.EnumType[0].GetName() != "Kind" {
-		t.Fatalf("nested enum Outer.Kind missing from stub: %v", outer.EnumType)
-	}
-}
-
-func findMessage(messages []*descriptorpb.DescriptorProto, name string) *descriptorpb.DescriptorProto {
-	for _, message := range messages {
-		if message.GetName() == name {
-			return message
-		}
-	}
-	return nil
-}
-
-// TestLinkDependencyError_MessageFieldReference covers a schema that references
-// a failed schema through a message-typed field (not an edge). The comment on
-// linkDependencyError promises this case; before the fix only edges were
-// checked, so the failure surfaced as an opaque descriptor-link error.
-func TestLinkDependencyError_MessageFieldReference(t *testing.T) {
-	b := &gen.Type{
-		Name:        "B",
-		ID:          &gen.Field{Name: "id", Type: &field.TypeInfo{Type: field.TypeInt64}},
-		Fields:      []*gen.Field{},
-		Edges:       []*gen.Edge{},
-		Annotations: map[string]any{MessageAnnotation: Message()},
-	}
-	a := &gen.Type{
-		Name: "A",
-		ID:   &gen.Field{Name: "id", Type: &field.TypeInfo{Type: field.TypeInt64}},
-		Fields: []*gen.Field{{
-			Name: "bref",
-			Type: &field.TypeInfo{Type: field.TypeInt},
-			Annotations: map[string]any{
-				FieldAnnotation: Field(3,
-					Type(descriptorpb.FieldDescriptorProto_TYPE_MESSAGE),
-					TypeName("entpb.B"),
-				),
-			},
-		}},
-		Edges:       []*gen.Edge{},
-		Annotations: map[string]any{MessageAnnotation: Message()},
-	}
-	graph := &gen.Graph{Nodes: []*gen.Type{a, b}}
-	adapter := &Adapter{
-		graph:            graph,
-		nodeByName:       map[string]*gen.Type{"A": a, "B": b},
-		schemaByFullName: map[string]*gen.Type{"entpb.A": a, "entpb.B": b},
-		errors:           map[string]error{"B": errors.New("unsupported field type")},
-	}
-
-	err := adapter.linkDependencyError()
-	if err == nil {
-		t.Fatal("expected DanglingReferenceError for message-field reference")
-	}
-	var dangling *DanglingReferenceError
-	if !errors.As(err, &dangling) {
-		t.Fatalf("expected *DanglingReferenceError, got %T (%v)", err, err)
+		t.Fatalf("LoadAdapter error = %v, want *DanglingReferenceError", err)
 	}
 	if dangling.Schema != "A" || dangling.Field != "bref" || dangling.RefSchema != "B" {
 		t.Fatalf("dangling = %+v, want A.bref -> B", dangling)
@@ -318,26 +188,26 @@ func loadTestAdapter(t *testing.T, nodes ...*gen.Type) *Adapter {
 // ent's pascal rewrites acronyms (Api -> API), so edge targets must be looked
 // up by their schema name as-is.
 func TestLoadAdapter_EdgeToAcronymNamedSchema(t *testing.T) {
-	api := testType("Api", Message(), nil, nil)
-	src := testType("Src", Message(), nil, []*gen.Edge{{
+	api := testType("Api", annotation.Message(), nil, nil)
+	src := testType("Src", annotation.Message(), nil, []*gen.Edge{{
 		Name: "api", Type: api, Unique: true,
-		Annotations: map[string]any{FieldAnnotation: Field(2)},
+		Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
 	}})
 	a := loadTestAdapter(t, api, src)
 	md, err := a.GetMessageDescriptor("Src")
 	if err != nil {
 		t.Fatalf("GetMessageDescriptor(Src) failed: %v", err)
 	}
-	if got := md.FindFieldByName("api").GetMessageType().GetFullyQualifiedName(); got != "entpb.Api" {
+	if got := fieldByName(t, md, "api").Message().FullName(); got != "entpb.Api" {
 		t.Fatalf("api edge type = %q, want entpb.Api", got)
 	}
 }
 
 func TestLoadAdapter_SkippedEdgeToSkipGenSchema(t *testing.T) {
-	hidden := testType("Hidden", SkipGen(), nil, nil)
-	src := testType("Src", Message(), nil, []*gen.Edge{{
+	hidden := testType("Hidden", annotation.SkipGen(), nil, nil)
+	src := testType("Src", annotation.Message(), nil, []*gen.Edge{{
 		Name: "hidden", Type: hidden,
-		Annotations: map[string]any{SkipAnnotation: Skip()},
+		Annotations: map[string]any{SkipAnnotation: annotation.Skip()},
 	}})
 	a := loadTestAdapter(t, hidden, src)
 	if _, err := a.GetMessageDescriptor("Src"); err != nil {
@@ -349,30 +219,30 @@ func TestLoadAdapter_SkippedEdgeToSkipGenSchema(t *testing.T) {
 }
 
 func TestLoadAdapter_UnskippedEdgeToSkipGenSchemaFails(t *testing.T) {
-	hidden := testType("Hidden", SkipGen(), nil, nil)
-	src := testType("Src", Message(), nil, []*gen.Edge{{
+	hidden := testType("Hidden", annotation.SkipGen(), nil, nil)
+	src := testType("Src", annotation.Message(), nil, []*gen.Edge{{
 		Name: "hidden", Type: hidden,
-		Annotations: map[string]any{FieldAnnotation: Field(2)},
+		Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
 	}})
 	a := loadTestAdapter(t, hidden, src)
 	_, err := a.GetMessageDescriptor("Src")
-	if err == nil || !strings.Contains(err.Error(), "entproto.Skip()") {
-		t.Fatalf("GetMessageDescriptor(Src) error = %v, want a hint to annotate the edge with entproto.Skip()", err)
+	if err == nil || !strings.Contains(err.Error(), "annotation.Skip") {
+		t.Fatalf("GetMessageDescriptor(Src) error = %v, want a hint to annotate the edge with annotation.Skip", err)
 	}
 }
 
 func TestLoadAdapter_EmptyPackageNameSharesDefaultPackage(t *testing.T) {
-	u := testType("U", Message(PackageName("")), nil, nil)
-	src := testType("Src", Message(), nil, []*gen.Edge{{
+	u := testType("U", annotation.Message(annotation.PackageName("")), nil, nil)
+	src := testType("Src", annotation.Message(), nil, []*gen.Edge{{
 		Name: "u", Type: u, Unique: true,
-		Annotations: map[string]any{FieldAnnotation: Field(2)},
+		Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
 	}})
 	a := loadTestAdapter(t, u, src)
 	md, err := a.GetMessageDescriptor("Src")
 	if err != nil {
 		t.Fatalf("GetMessageDescriptor(Src) failed: %v", err)
 	}
-	if got := md.FindFieldByName("u").GetMessageType().GetFullyQualifiedName(); got != "entpb.U" {
+	if got := fieldByName(t, md, "u").Message().FullName(); got != "entpb.U" {
 		t.Fatalf("u edge type = %q, want entpb.U", got)
 	}
 }
@@ -388,11 +258,11 @@ func TestLoadAdapter_InvalidFieldNumbersArePerSchemaErrors(t *testing.T) {
 		{number: maxFieldNumber + 1, want: "outside the protobuf range"},
 	}
 	for _, tc := range tests {
-		bad := testType("Bad", Message(), []*gen.Field{{
+		bad := testType("Bad", annotation.Message(), []*gen.Field{{
 			Name: "f", Type: &field.TypeInfo{Type: field.TypeString},
-			Annotations: map[string]any{FieldAnnotation: Field(tc.number)},
+			Annotations: map[string]any{FieldAnnotation: annotation.Field(tc.number)},
 		}}, nil)
-		good := testType("Good", Message(), nil, nil)
+		good := testType("Good", annotation.Message(), nil, nil)
 		a := loadTestAdapter(t, bad, good)
 		if _, err := a.GetMessageDescriptor("Good"); err != nil {
 			t.Fatalf("number %d: GetMessageDescriptor(Good) failed: %v", tc.number, err)
@@ -408,9 +278,9 @@ func TestLoadAdapter_FieldNumberOverflowIsTyped(t *testing.T) {
 	if strconv.IntSize < 64 {
 		t.Skip("int cannot exceed int32 on this platform")
 	}
-	bad := testType("Bad", Message(), []*gen.Field{{
+	bad := testType("Bad", annotation.Message(), []*gen.Field{{
 		Name: "f", Type: &field.TypeInfo{Type: field.TypeString},
-		Annotations: map[string]any{FieldAnnotation: Field(math.MaxInt32 + 1)},
+		Annotations: map[string]any{FieldAnnotation: annotation.Field(math.MaxInt32 + 1)},
 	}}, nil)
 	_, err := loadTestAdapter(t, bad).GetMessageDescriptor("Bad")
 	var overflow *FieldNumberOverflowError
@@ -420,12 +290,12 @@ func TestLoadAdapter_FieldNumberOverflowIsTyped(t *testing.T) {
 }
 
 func TestLoadAdapter_TypeOverrideRequiresTypeName(t *testing.T) {
-	bad := testType("Bad", Message(), []*gen.Field{{
+	bad := testType("Bad", annotation.Message(), []*gen.Field{{
 		Name: "f", Type: &field.TypeInfo{Type: field.TypeString},
-		Annotations: map[string]any{FieldAnnotation: Field(2, Type(descriptorpb.FieldDescriptorProto_TYPE_MESSAGE))},
+		Annotations: map[string]any{FieldAnnotation: annotation.Field(2, annotation.Type(descriptorpb.FieldDescriptorProto_TYPE_MESSAGE))},
 	}}, nil)
 	_, err := loadTestAdapter(t, bad).GetMessageDescriptor("Bad")
-	if err == nil || !strings.Contains(err.Error(), "without entproto.TypeName") {
+	if err == nil || !strings.Contains(err.Error(), "without annotation.TypeName") {
 		t.Fatalf("error = %v, want missing TypeName error", err)
 	}
 }
@@ -439,9 +309,9 @@ func TestLoadAdapter_MalformedMessageAnnotationIsAnError(t *testing.T) {
 }
 
 func TestLoadAdapter_UnsupportedFieldTypeNamesField(t *testing.T) {
-	bad := testType("Bad", Message(), []*gen.Field{{
+	bad := testType("Bad", annotation.Message(), []*gen.Field{{
 		Name: "blob", Type: &field.TypeInfo{Type: field.TypeJSON, Ident: "map[string]any"},
-		Annotations: map[string]any{FieldAnnotation: Field(2)},
+		Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
 	}}, nil)
 	_, err := loadTestAdapter(t, bad).GetMessageDescriptor("Bad")
 	if err == nil || !strings.Contains(err.Error(), `"blob"`) {
@@ -450,16 +320,16 @@ func TestLoadAdapter_UnsupportedFieldTypeNamesField(t *testing.T) {
 }
 
 func TestLoadAdapter_EnumValueCollidingWithUnspecified(t *testing.T) {
-	bad := testType("Bad", Message(), []*gen.Field{{
+	bad := testType("Bad", annotation.Message(), []*gen.Field{{
 		Name:  "status",
 		Type:  &field.TypeInfo{Type: field.TypeEnum},
 		Enums: []gen.Enum{{Name: "Unspecified", Value: "unspecified"}, {Name: "On", Value: "on"}},
 		Annotations: map[string]any{
-			FieldAnnotation: Field(2),
-			EnumAnnotation:  Enum(map[string]int32{"unspecified": 1, "on": 2}),
+			FieldAnnotation: annotation.Field(2),
+			EnumAnnotation:  annotation.Enum(map[string]int32{"unspecified": 1, "on": 2}),
 		},
 	}}, nil)
-	good := testType("Good", Message(), nil, nil)
+	good := testType("Good", annotation.Message(), nil, nil)
 	a := loadTestAdapter(t, bad, good)
 	_, err := a.GetMessageDescriptor("Bad")
 	if err == nil || !strings.Contains(err.Error(), "STATUS_UNSPECIFIED") {
@@ -467,76 +337,50 @@ func TestLoadAdapter_EnumValueCollidingWithUnspecified(t *testing.T) {
 	}
 }
 
-func TestEnumVerify_CountMismatchWrapsSentinel(t *testing.T) {
-	fld := &gen.Field{
-		Name:  "status",
-		Type:  &field.TypeInfo{Type: field.TypeEnum},
-		Enums: []gen.Enum{{Name: "On", Value: "on"}, {Name: "Off", Value: "off"}},
-	}
-	err := Enum(map[string]int32{"on": 1}).Verify(fld)
-	if err == nil || !errors.Is(err, ErrEnumFieldsNotAnnotated) || !strings.Contains(err.Error(), `"status"`) {
-		t.Fatalf("error = %v, want ErrEnumFieldsNotAnnotated naming the field", err)
-	}
-}
-
-func TestEnumVerify_RejectsDuplicateNumbers(t *testing.T) {
-	typ, err := gen.NewType(&gen.Config{}, &load.Schema{
-		Name: "Item",
-		Fields: []*load.Field{{
-			Name:         "status",
-			Info:         &field.TypeInfo{Type: field.TypeEnum},
-			Default:      true,
-			DefaultValue: "on",
-			Enums:        []struct{ N, V string }{{N: "On", V: "on"}, {N: "Off", V: "off"}},
-		}},
-	})
-	if err != nil {
-		t.Fatalf("gen.NewType: %v", err)
-	}
-	for range 20 {
-		err := Enum(map[string]int32{"on": 0, "off": 0}).Verify(typ.Fields[0])
-		if err == nil || !strings.Contains(err.Error(), "already used") {
-			t.Fatalf("default field error = %v, want duplicate enum number error", err)
+func TestLoadAdapter_InvalidEnumAnnotation(t *testing.T) {
+	enumField := func(defaultValue any, values ...string) *load.Field {
+		f := &load.Field{Name: "status", Info: &field.TypeInfo{Type: field.TypeEnum}, Default: defaultValue != nil, DefaultValue: defaultValue}
+		for _, v := range values {
+			f.Enums = append(f.Enums, struct{ N, V string }{N: v, V: v})
 		}
+		return f
 	}
-
-	dupNoDefault := &gen.Field{
-		Name:  "status",
-		Type:  &field.TypeInfo{Type: field.TypeEnum},
-		Enums: []gen.Enum{{Name: "On", Value: "on"}, {Name: "Off", Value: "off"}},
+	tests := []struct {
+		name    string
+		field   *load.Field
+		numbers map[string]int32
+		want    string
+	}{
+		{"value missing", enumField(nil, "on", "off"), map[string]int32{"on": 1}, "has 2 values, the annotation lists 1"},
+		{"unknown value", enumField(nil, "on"), map[string]int32{"off": 1}, "is not numbered"},
+		{"duplicate number", enumField(nil, "on", "off"), map[string]int32{"on": 1, "off": 1}, "already used"},
+		{"duplicate zero with default", enumField("on", "on", "off"), map[string]int32{"on": 0, "off": 0}, "already used"},
+		{"duplicate name", enumField(nil, "a-b", "a b"), map[string]int32{"a-b": 1, "a b": 2}, "STATUS_A_B"},
+		{"zero without default", enumField(nil, "on"), map[string]int32{"on": 0}, "has no default value"},
+		{"default without zero", enumField("on", "on"), map[string]int32{"on": 1}, "doesn't number any value 0"},
+		{"default is not zero", enumField("on", "on", "off"), map[string]int32{"on": 1, "off": 0}, "numbers \"off\" as 0"},
 	}
-	for range 20 {
-		err := Enum(map[string]int32{"on": 0, "off": 0}).Verify(dupNoDefault)
-		if err == nil || !strings.Contains(err.Error(), "already used") {
-			t.Fatalf("error = %v, want duplicate enum number error", err)
-		}
-	}
-	if err := Enum(map[string]int32{"on": 1, "off": 1}).Verify(dupNoDefault); err == nil || !strings.Contains(err.Error(), "already used") {
-		t.Fatalf("error = %v, want duplicate enum number error", err)
-	}
-}
-
-func TestEnumFindByNumber_EmptyValueSentinel(t *testing.T) {
-	e := Enum(map[string]int32{"": 0, "on": 1})
-	if val, ok := e.findByNumber(0); !ok || val != "" {
-		t.Fatalf("findByNumber(0) = (%q, %v), want (\"\", true)", val, ok)
-	}
-	if val, ok := e.findByNumber(99); ok || val != "" {
-		t.Fatalf("findByNumber(99) = (%q, %v), want (\"\", false)", val, ok)
-	}
-	dup := Enum(map[string]int32{"b": 0, "a": 0})
-	for range 20 {
-		if val, ok := dup.findByNumber(0); !ok || val != "a" {
-			t.Fatalf("findByNumber(0) = (%q, %v), want deterministic (\"a\", true)", val, ok)
-		}
-	}
-}
-
-func TestRelFileName_UsesSlashSeparator(t *testing.T) {
-	if got := *relFileName("acme.user.v1"); got != "acme/user/v1/v1.proto" {
-		t.Fatalf("relFileName = %q, want acme/user/v1/v1.proto", got)
-	}
-	if got := *relFileName("entpb"); got != "entpb/entpb.proto" {
-		t.Fatalf("relFileName = %q, want entpb/entpb.proto", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.field.Annotations = map[string]any{
+				FieldAnnotation: annotation.Field(2),
+				EnumAnnotation:  annotation.Enum(tt.numbers),
+			}
+			node, err := gen.NewType(&gen.Config{}, &load.Schema{
+				Name: "Item", Fields: []*load.Field{tt.field},
+				Annotations: map[string]any{MessageAnnotation: annotation.Message()},
+			})
+			if err != nil {
+				t.Fatalf("gen.NewType: %v", err)
+			}
+			node.ID = testType("", nil, nil, nil).ID
+			_, err = loadTestAdapter(t, node).GetMessageDescriptor("Item")
+			if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), `"status"`) {
+				t.Errorf("error = %v, want it to name status and contain %q", err, tt.want)
+			}
+			if mismatch := tt.name == "value missing"; errors.Is(err, ErrEnumFieldsNotAnnotated) != mismatch {
+				t.Errorf("errors.Is(err, ErrEnumFieldsNotAnnotated) = %v, want %v", !mismatch, mismatch)
+			}
+		})
 	}
 }

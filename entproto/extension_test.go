@@ -3,11 +3,13 @@ package entproto
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"entgo.io/ent/entc/gen"
 	"entgo.io/ent/schema/field"
+	"github.com/go-sphere/entc-extensions/entproto/annotation"
 )
 
 func TestSkippedSchemasWarning(t *testing.T) {
@@ -15,7 +17,7 @@ func TestSkippedSchemasWarning(t *testing.T) {
 	if !strings.Contains(got, "Group, User") {
 		t.Fatalf("warning does not list all schemas in sorted order: %s", got)
 	}
-	if !strings.Contains(got, "entproto.Message") {
+	if !strings.Contains(got, "annotation.Message") {
 		t.Fatalf("warning does not mention the missing annotation: %s", got)
 	}
 }
@@ -30,30 +32,65 @@ func TestSkippedSchemasWarning_SortsInput(t *testing.T) {
 func TestGenerate_ReportsFailingSchemaAndWarnsOnlyForUnannotated(t *testing.T) {
 	g := &gen.Graph{
 		Nodes: []*gen.Type{
-			testType("Bad", Message(), []*gen.Field{{
+			testType("Bad", annotation.Message(), []*gen.Field{{
 				Name: "blob", Type: &field.TypeInfo{Type: field.TypeJSON, Ident: "map[string]any"},
-				Annotations: map[string]any{FieldAnnotation: Field(2)},
+				Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
 			}}, nil),
 		},
 		Config: &gen.Config{Package: "example.com/app/ent", Target: t.TempDir()},
 	}
-	err := Generate(g)
+	err := (&Extension{}).generate(g)
 	if err == nil || !strings.Contains(err.Error(), "schema Bad") {
-		t.Fatalf("Generate error = %v, want it to name schema Bad", err)
+		t.Fatalf("generate error = %v, want it to name schema Bad", err)
 	}
 
 	unannotated := testType("Plain", nil, nil, nil)
 	g = &gen.Graph{
-		Nodes:  []*gen.Type{testType("Hidden", SkipGen(), nil, nil), unannotated},
+		Nodes:  []*gen.Type{testType("Hidden", annotation.SkipGen(), nil, nil), unannotated},
 		Config: &gen.Config{Package: "example.com/app/ent", Target: t.TempDir()},
 	}
 	stderr := captureStderr(t, func() {
-		if err := Generate(g); err != nil {
-			t.Fatalf("Generate failed: %v", err)
+		if err := (&Extension{}).generate(g); err != nil {
+			t.Fatalf("generate failed: %v", err)
 		}
 	})
 	if !strings.Contains(stderr, "Plain") || strings.Contains(stderr, "Hidden") {
 		t.Fatalf("warning = %q, want it to list Plain but not the SkipGen schema Hidden", stderr)
+	}
+}
+
+// Renaming a protobuf package must not leave the old file behind, where buf
+// would still compile it.
+func TestGenerate_DeletesStaleProtoFiles(t *testing.T) {
+	dir := t.TempDir()
+	generate := func(pkg string) error {
+		node := testType("User", annotation.Message(annotation.PackageName(pkg)), nil, nil)
+		g := &gen.Graph{Nodes: []*gen.Type{node}, Config: &gen.Config{Package: "example.com/app/ent"}}
+		return (&Extension{protoDir: dir}).generate(g)
+	}
+	mine := filepath.Join(dir, "acme", "api", "api.proto")
+	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, []byte("syntax = \"proto3\";\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, pkg := range []string{"acme.old", "acme.new"} {
+		if err := generate(pkg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "acme", "old", "old.proto")); !os.IsNotExist(err) {
+		t.Errorf("stale file: Stat error = %v, want not exist", err)
+	}
+	for _, name := range []string{mine, filepath.Join(dir, "acme", "new", "new.proto")} {
+		if _, err := os.Stat(name); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := generate("acme.api"); err == nil {
+		t.Error("generate replaced a handwritten .proto file")
 	}
 }
 

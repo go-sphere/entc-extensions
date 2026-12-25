@@ -40,20 +40,23 @@
 //	}
 //
 // Without [WithAutoFill], annotate each schema that should become a message and
-// give each of its fields and edges a [Field] number or a [Skip] annotation:
+// give each of its fields and edges a number or skip it, using
+// [github.com/go-sphere/entc-extensions/entproto/annotation]. That package is
+// separate because ent's generated code imports the schema package: importing
+// entproto there would link ent's code generator into the application.
 //
 //	func (User) Annotations() []schema.Annotation {
-//		return []schema.Annotation{entproto.Message()} // proto package "entpb"
+//		return []schema.Annotation{annotation.Message()} // proto package "entpb"
 //	}
 //
 //	func (User) Fields() []ent.Field {
 //		return []ent.Field{
-//			field.String("name").Annotations(entproto.Field(2)),
+//			field.String("name").Annotations(annotation.Field(2)),
 //			field.Enum("status").Values("active", "banned").Annotations(
-//				entproto.Field(3),
-//				entproto.Enum(map[string]int32{"active": 1, "banned": 2}),
+//				annotation.Field(3),
+//				annotation.Enum(map[string]int32{"active": 1, "banned": 2}),
 //			),
-//			field.String("secret").Annotations(entproto.Skip()),
+//			field.String("secret").Annotations(annotation.Skip()),
 //		}
 //	}
 //
@@ -67,6 +70,10 @@
 // The go_package option is set to <gen.Config.Package>/proto/<package with dots
 // replaced by slashes> and is not configurable; use buf managed mode or a
 // protoc go_package override when a different Go import path is needed.
+//
+// Comments of the schema and of its fields and edges are written into the file.
+// Generated files that are no longer produced are deleted, so every ent schema
+// needs a proto directory of its own; see [Extension].
 //
 // # Related packages
 //

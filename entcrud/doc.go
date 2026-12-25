@@ -1,9 +1,8 @@
-// Package entgen generates "bind" helpers that copy fields from protobuf
+// Package entcrud generates "bind" helpers that copy fields from protobuf
 // messages into ent mutation builders such as ent.UserCreate and
-// ent.UserUpdateOne. Its import path is
-// github.com/go-sphere/entc-extensions/entcrud; the package name is entgen.
+// ent.UserUpdateOne.
 //
-// entgen is a plain code generator that works by reflection on real types, so
+// entcrud is a plain code generator that works by reflection on real types, so
 // it runs from a small main program that imports the already generated ent and
 // protobuf packages. Describe the output with
 // [github.com/go-sphere/entc-extensions/entcrud/conf] and call [BindFiles].
@@ -13,7 +12,7 @@
 //	import (
 //		"log"
 //
-//		entgen "github.com/go-sphere/entc-extensions/entcrud"
+//		"github.com/go-sphere/entc-extensions/entcrud"
 //		"github.com/go-sphere/entc-extensions/entcrud/conf"
 //
 //		"example.com/app/api/entpb"
@@ -30,7 +29,7 @@
 //				conf.WithCustomFieldConverter(user.FieldBirthday, conv.ToEntUserBirthday),
 //			),
 //		)
-//		if err := entgen.BindFiles(cfg); err != nil {
+//		if err := entcrud.BindFiles(cfg); err != nil {
 //			log.Fatal(err)
 //		}
 //	}
@@ -47,21 +46,23 @@
 //
 // # Field matching
 //
-// A protobuf field is bound when the ent entity has a struct field with the
-// same snake_case name and the action type has a matching SetXxx method. Fields
-// missing on either side, fields without a setter (such as the ID or immutable
-// fields), and edges are skipped. Protobuf values without presence are set even
-// when zero unless the call passes IgnoreSetZeroField for that field; a nil
-// bytes or repeated value is set as an empty slice, so ent does not store NULL
-// or JSON null. A zero ID is never set, which leaves ent's ID default in place.
-// Proto3 optional values, bytes included, are set when present. A nil value
-// clears the ent field instead when the call passes ClearOnNilField and the
-// builder has a ClearXxx method. Values are converted with a Go conversion when the types
-// differ but are convertible. Incompatible types fail generation unless a
-// custom converter is registered; see [conf.WithStrictTypeCheck].
+// A protobuf field is bound when the ent entity has a field with the same schema
+// name and the action type has a matching SetXxx method. Fields missing on
+// either side, fields without a setter (such as immutable ones on update), and
+// edges are skipped.
 //
-// The generated code refers to the builder types as ent.XxxCreate, so the ent
-// package must keep its default package name ent.
+// Protobuf values without presence are set even when zero unless the call
+// passes IgnoreSetZeroField for that field; a nil bytes or repeated value is set
+// as an empty slice, so ent does not store NULL or JSON null. A zero ID is never
+// set, which leaves ent's ID default in place. Proto3 optional values, bytes
+// included, and messages are set only when present. A nil value clears the ent
+// field instead when the call passes ClearOnNilField and the builder has a
+// ClearXxx method.
+//
+// Values are converted with a Go conversion when the types differ but are
+// convertible. Incompatible types, such as a UUID and a string, fail generation
+// unless the field is ignored or has a custom converter; see [conf.WithIgnoreFields] and
+// [conf.WithCustomFieldConverter].
 //
 // # Related packages
 //
@@ -69,4 +70,4 @@
 // converters (ToProtoT/ToEntT) instead of builder helpers, and
 // [github.com/go-sphere/entc-extensions/entproto] generates the .proto files
 // both packages consume.
-package entgen
+package entcrud

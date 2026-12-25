@@ -7,7 +7,7 @@ import (
 )
 
 func main() {
-	if err := entconv.GenerateConverterFileWithOptions(); err != nil {
-		log.Fatalf("error: %v", err)
+	if err := entconv.GenerateConverterFile(entconv.DefaultOptions()); err != nil {
+		log.Fatal(err)
 	}
 }

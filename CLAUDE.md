@@ -4,21 +4,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a **multi-module Go monorepo** that extends [ent](https://entgo.io) ORM with Protocol Buffers (protobuf) support. Each top-level library directory (`entproto`, `entconv`, `entcrud`) — as well as `testdata` and the repository root — is an **independent Go module** with its own `go.mod`. `entconv` depends on `entproto` via a `replace` directive pointing at `../entproto`.
+This repository extends [ent](https://entgo.io) with Protocol Buffers support. It has two Go modules: the root module `github.com/go-sphere/entc-extensions`, which users require, and `testdata`, an unpublished example project that replaces the root module with `../`.
 
-## Modules
+## Packages
 
-| Module | Purpose |
+| Package | Purpose |
 |--------|---------|
 | `entproto` | Generates `.proto` files from Ent schemas. Fork of `ent/contrib/entproto` with RPC/service generation stripped, native proto3 `optional` support added, and `WithAutoFill()` for automatic annotations. |
+| `entproto/annotation` | The annotations that Ent schemas import. The only package that applications link. |
 | `entconv` | Generates bidirectional `ToProto*`/`ToEnt*` converter functions between Ent entities and protobuf messages. |
 | `entcrud` | Generates typed bind helpers between protobuf request structs and Ent mutation builders (e.g. `ent.UserCreate`, `ent.UserUpdateOne`). |
-| `testdata` | Integration/example project that drives all three generators end-to-end. Also the place where E2E assertions live. |
+| `internal/genfile` | Shared by the generators: formats Go source, assigns import names, and writes a directory of generated files. |
+| `testdata` | Drives all three generators end-to-end. Also the place where E2E assertions live. |
 
 ## Common Commands
 
 ```bash
-# Update direct dependencies and tidy every module.
+# Update direct dependencies and tidy both modules.
 make deps-update
 
 # Run non-mutating format, vet, golangci-lint, and nilaway checks.
@@ -28,31 +30,34 @@ make lint
 make check
 
 # Regenerate testdata artifacts (proto, ent, conv, crud) and run tests.
-# This is what CI runs.
 make test
 
 # Regenerate testdata artifacts only (no verification).
 make regen
 
-# Verify only — run unit tests per module + testdata E2E assertions.
+# Verify only — run unit tests + testdata E2E assertions.
 make verify
 
-# Run a single test in a module:
-cd entproto && go test -run TestAdapter ./...
+# Run a single test:
+go test -run TestAdapter ./entproto
 ```
+
+CI runs the steps of `make check` and `make build`. It pins `golangci-lint` and `nilaway` to the versions that `sphere` uses; update both together.
 
 The `testdata` module has its own Makefile with `init` (installs `buf` + `protoc-gen-go` at pinned versions), `deps-update`, `clean`, `generate`, `verify`, `test`, and `update-golden`. `make test` at the repo root delegates to `testdata/Makefile generate` then `verify`.
 
-## Module Versioning
+## Versioning
 
-Each module is tagged independently using Go's subpath tag convention (`entproto/v0.0.1`, etc.):
+One tag releases all generators. `testdata` is never tagged.
 
 ```bash
-make tag-all TAG=v0.0.1   # creates and pushes v0.0.1 + entproto/v0.0.1 + entconv/v0.0.1 + entcrud/v0.0.1
+make tag TAG=v0.0.1   # creates and pushes v0.0.1
 make tag-delete TAG=v0.0.1
 ```
 
-`make tag` and `make tag-all` check local and `origin` refs and abort if any tag already exists; overwriting is allowed only with `FORCE=1` when `TAG` contains a `-` pre-release suffix.
+`make tag` checks local and `origin` refs and aborts if the tag exists; overwriting is allowed only with `FORCE=1` when `TAG` contains a `-` pre-release suffix.
+
+The module requirements of the generators reach the applications that use `entproto/annotation`, and can raise their dependency versions. Add a dependency only with a good reason; `jhump/protoreflect` was removed because of it.
 
 ## Architecture
 
@@ -64,37 +69,39 @@ The canonical end-to-end flow lives in `testdata/Makefile`'s `generate` target a
 2. `buf generate` — compiles `.proto` → `api/entpb/*.pb.go`.
 3. `go run ./cmd/entconv` — reads the `.pb.go` AST + Ent schema and emits converter code.
 4. `go run ./cmd/entcrud` — emits bind helpers wiring proto request structs to Ent mutation builders.
-5. `go mod tidy` — testdata pulls each generator via local module paths.
+5. `go mod tidy` — the requirements of `testdata` follow the generated code.
 
 When debugging a generator change, run only the relevant step from `testdata/` rather than the full `make test`.
 
 ### entproto
 
-- Implements `entc.Extension` — hooks into `entc.Generate` rather than running standalone.
-- `extension.go` — `Extension` struct + `NewExtension(opts...)`; `WithProtoDir`, `WithAutoFill`, etc.
-- `adapter.go` — translates `gen.Type` (Ent's intermediate representation) into `protoreflect`/`descriptorpb` structures.
-- `message.go`, `field.go`, `enum.go` — the `entproto.Message()`, `entproto.Field()`, `entproto.Enum()` schema annotations.
-- `fix.go` — post-processes generated `.proto` files (e.g. proto3 `optional` keyword handling, which protoreflect doesn't emit natively).
-- `WithAutoFill()` injects annotations for schemas/fields that lack them: ID → field 1, other fields and edges → deterministic FNV-1a hash-derived numbers in the valid protobuf range (leaving `SkipGen()` schemas untouched and marking unannotated edges to `SkipGen()` schemas as `Skip()`).
+- `extension.go` — `NewExtension` returns the `entc.Extension`; its hook runs after Ent's own codegen and writes one `.proto` file per protobuf package.
+- `print.go` — prints a linked file descriptor as `.proto` source. It covers only what `convert.go` produces.
+- `adapter.go` — `LoadAdapter(graph)` is the public view of the result: descriptors and, through `fieldmap.go`, the mapping between Ent fields and protobuf fields. `entconv` builds on it.
+- `convert.go`, `enum.go`, `types.go` — translate each `gen.Type` into a `descriptorpb` message.
+- `link.go` — puts the messages into files and links them with `compiler/protogen`, so Go names (`PbStructField`, enum constants) are exactly those of `protoc-gen-go`. Never derive them by hand.
+- `annotations.go` — decodes the annotations of a loaded graph.
+- `annotation/` — the public schema annotations (`annotation.Message()`, `Field()`, `Enum()`, `Skip()`, ...). Ent schemas, and so application binaries, link this package: it must not import `entgo.io/ent/entc`, and a test enforces that. The data types it shares with `entproto` are in `internal/annot`.
+- `fix.go` — `FixGraph`, behind `WithAutoFill()`: adds the missing annotations to a graph before conversion. ID → field 1; other fields and edges → deterministic FNV-1a hash-derived numbers. `SkipGen()` schemas stay untouched, and unannotated edges to them are marked `Skip()`.
 
 ### entconv
 
-- Pure code generator (no `entc.Extension` integration).
-- Entry point: `entconv.GenerateConverterFile(opts *Options)` in `conv.go` (supports `WithAutoFill()` via `Options.AutoFill` and skips `entproto.SkipGen()` schemas).
-- `internal/generator` — parses the `.pb.go` file with `go/ast` and walks Ent schema files to align field types.
-- `internal/generator/template/converter.tmpl` — the Go template that emits the converter.
-- Handles protobuf `int64` Unix seconds ↔ `time.Time`, enum mapping, matching JSON slice/`[]byte` fields, external `MessageField`/`EnumField` types, and optional pointer fields.
+- Pure code generator (no `entc.Extension` integration). Entry point: `GenerateConverterFile(opts)` in `conv.go`, which loads the Ent graph, parses the `.pb.go` file with `go/ast`, and checks that the two match before writing anything.
+- `field.go` — decides how each field is converted; unsupported pairs fail with `*UnsupportedFieldError`. `converter.tmpl` and `generate.go` render the files.
+- `idcheck.go` — compares `Options.IDType` with the generated Ent package on disk.
 
 ### entcrud
 
-- Pure code generator, no dependency on `entproto` or `entconv` (only `golang.org/x/tools`).
-- Entry point: `entgen.BindFiles(cfg)` in `bind.go`.
-- `conf/conf.go` — `FilesConf`, `EntityConf`, options (`WithCustomFieldConverter`, `WithStrictTypeCheck`).
-- `internal/inspect` — reflects on `ent.XCreate` / `ent.XUpdateOne` to discover setter methods.
-- **Strict type check is on by default** — incompatible field pairs (e.g. `time.Time ← int64`) fail with `*conf.TypeMismatchListError` listing per-field details unless a custom converter is registered via `conf.WithCustomFieldConverter(fieldConst, fn)`.
+- Pure code generator, no dependency on `entproto` or `entconv`. It reflects on real types, so its program imports the generated Ent and protobuf packages.
+- Entry point: `entcrud.BindFiles(cfg)` in `bind.go`; the configuration is in `conf/`.
+- `internal/inspect` — type and import information from reflection. `internal/bind` — matches fields with setters and renders the functions.
+- Incompatible field pairs (e.g. `time.Time ← int64`) fail with `*conf.TypeMismatchListError` unless the field has a `conf.WithCustomFieldConverter` or is ignored.
+
+### Generated files
+
+Each generator recognises its own files by the first line, and overwrites or deletes only those (`internal/genfile`). Changing a header text makes generation fail in existing projects until they delete their old files.
 
 ## Editing Tips
 
-- After modifying a generator, you usually need to run the **full testdata pipeline** (`make regen`) because each generator consumes the previous one's output. Running only the affected module's `go test` will miss integration regressions.
-- The `entconv` module pulls `entproto` from `../entproto` via `replace` — when changing `entproto` public API, expect to update both at once.
+- After modifying a generator, you usually need to run the **full testdata pipeline** (`make regen`) because each generator consumes the previous one's output. Running only the affected package's `go test` will miss integration regressions.
 - `make lint` (and its `make lint-all` compatibility alias) runs `nilaway` excluding only ent-generated files listed in `NILAWAY_EXCLUDE`; new nil-safety findings in hand-written code should be fixed, not excluded.

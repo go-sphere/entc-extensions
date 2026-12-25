@@ -3,7 +3,7 @@ package main
 import (
 	"log"
 
-	entgen "github.com/go-sphere/entc-extensions/entcrud"
+	"github.com/go-sphere/entc-extensions/entcrud"
 	"github.com/go-sphere/entc-extensions/entcrud/conf"
 	"github.com/go-sphere/entc-extensions/testdata/api/entpb"
 	"github.com/go-sphere/entc-extensions/testdata/internal/pkg/conv"
@@ -24,6 +24,9 @@ func main() {
 			conf.WithCustomFieldConverter(user.FieldBirthday, conv.ToEntUserBirthday),
 			conf.WithCustomFieldConverter(user.FieldOptionalBirthday, conv.ToEntUserBirthday),
 			conf.WithCustomFieldConverter(user.FieldOptionalLevel, entmap.ToEntUser_OptionalLevel),
+			conf.WithCustomFieldConverter(user.FieldTier, entmap.ToEntUser_Tier),
+			conf.WithCustomFieldConverter(user.FieldToken, conv.ToEntUUID),
+			conf.WithCustomFieldConverter(user.FieldOptionalToken, conv.ToEntUUID),
 		),
 		conf.NewEntity(
 			ent.Post{},
@@ -31,6 +34,7 @@ func main() {
 			[]any{ent.PostCreate{}, ent.PostUpdateOne{}},
 			conf.WithCustomFieldConverter(post.FieldStatus, entmap.ToEntPost_Status),
 			conf.WithCustomFieldConverter(post.FieldIPV4, entmap.ToEntPost_IPV4),
+			conf.WithCustomFieldConverter(post.FieldVisibility, entmap.ToEntPost_Visibility),
 		),
 		conf.NewEntity(
 			ent.Group{},
@@ -39,7 +43,7 @@ func main() {
 			conf.WithIgnoreFields("users"),
 		),
 	)
-	if err := entgen.BindFiles(config); err != nil {
+	if err := entcrud.BindFiles(config); err != nil {
 		log.Fatal(err)
 	}
 }

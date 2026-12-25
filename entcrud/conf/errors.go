@@ -30,18 +30,13 @@ func (e TypeMismatchError) Error() string {
 }
 
 // TypeMismatchListError is returned by
-// [github.com/go-sphere/entc-extensions/entcrud.BindFiles] under
-// [FilesConf.StrictTypeCheck]. Items lists every mismatched field of the first
-// action that had any; fix them and rerun to see later ones. Use errors.As to
-// obtain it.
+// [github.com/go-sphere/entc-extensions/entcrud.BindFiles]. Items lists the
+// mismatched fields of all entities. Use errors.As to obtain it.
 type TypeMismatchListError struct {
 	Items []TypeMismatchError
 }
 
 func (e *TypeMismatchListError) Error() string {
-	if e == nil || len(e.Items) == 0 {
-		return "entcrud: type mismatch"
-	}
 	parts := make([]string, 0, len(e.Items))
 	for _, item := range e.Items {
 		parts = append(parts, item.Error())

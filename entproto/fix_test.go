@@ -8,6 +8,8 @@ import (
 	"entgo.io/ent/entc"
 	"entgo.io/ent/entc/gen"
 	"entgo.io/ent/schema/field"
+	"github.com/go-sphere/entc-extensions/entproto/annotation"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 func TestFixGraph_InvalidAnnotationReturnsError(t *testing.T) {
@@ -72,13 +74,13 @@ func TestFixGraph_AutoNumbersRemainStableAcrossInsertion(t *testing.T) {
 func TestFixGraph_ContinuesAfterExistingMessageAndIDAnnotations(t *testing.T) {
 	g := autoFillGraph("name")
 	node := g.Nodes[0]
-	node.Annotations = map[string]any{MessageAnnotation: Message(PackageName("acme.user.v1"))}
-	node.ID.Annotations = map[string]any{FieldAnnotation: Field(IDFieldNumber)}
+	node.Annotations = map[string]any{MessageAnnotation: annotation.Message(annotation.PackageName("acme.user.v1"))}
+	node.ID.Annotations = map[string]any{FieldAnnotation: annotation.Field(IDFieldNumber)}
 
 	if err := FixGraph(g); err != nil {
 		t.Fatalf("FixGraph failed: %v", err)
 	}
-	msg, err := extractMessageAnnotation(node)
+	msg, _, err := messageAnnotation(node)
 	if err != nil {
 		t.Fatalf("extract message annotation: %v", err)
 	}
@@ -97,7 +99,7 @@ func TestFixGraph_ContinuesAfterExistingMessageAndIDAnnotations(t *testing.T) {
 func TestFixGraph_StableNumberCollisionRequiresExplicitAnnotation(t *testing.T) {
 	collision := stableFieldNumber("User", "field", "name")
 	g := autoFillGraph("existing", "name")
-	g.Nodes[0].Fields[0].Annotations = map[string]any{FieldAnnotation: Field(collision)}
+	g.Nodes[0].Fields[0].Annotations = map[string]any{FieldAnnotation: annotation.Field(collision)}
 
 	if err := FixGraph(g); err == nil {
 		t.Fatal("expected stable number collision to fail")
@@ -111,25 +113,23 @@ func TestAdapter_DuplicateFieldNumberReturnsError(t *testing.T) {
 			Name:        "id",
 			Type:        &field.TypeInfo{Type: field.TypeInt64},
 			UserDefined: true,
-			Annotations: map[string]any{FieldAnnotation: Field(1)},
+			Annotations: map[string]any{FieldAnnotation: annotation.Field(1)},
 		},
 		Fields: []*gen.Field{
 			{
 				Name:        "name",
 				Type:        &field.TypeInfo{Type: field.TypeString},
-				Annotations: map[string]any{FieldAnnotation: Field(2)},
+				Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
 			},
 			{
 				Name:        "email",
 				Type:        &field.TypeInfo{Type: field.TypeString},
-				Annotations: map[string]any{FieldAnnotation: Field(2)},
+				Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
 			},
 		},
-		Annotations: map[string]any{MessageAnnotation: Message()},
+		Annotations: map[string]any{MessageAnnotation: annotation.Message()},
 	}
-	a := &Adapter{nodeByName: map[string]*gen.Type{"User": node}}
-
-	_, err := a.toProtoMessageDescriptor(node)
+	_, err := loadTestAdapter(t, node).GetMessageDescriptor("User")
 	if err == nil {
 		t.Fatal("expected duplicate field number error")
 	}
@@ -153,7 +153,7 @@ func TestLoadAdapter_FailedSchemaReferencedByEdgeReturnsRootCause(t *testing.T) 
 			Name:        "id",
 			Type:        &field.TypeInfo{Type: field.TypeInt64},
 			UserDefined: true,
-			Annotations: map[string]any{FieldAnnotation: Field(1)},
+			Annotations: map[string]any{FieldAnnotation: annotation.Field(1)},
 		},
 		Fields: []*gen.Field{
 			{
@@ -162,10 +162,10 @@ func TestLoadAdapter_FailedSchemaReferencedByEdgeReturnsRootCause(t *testing.T) 
 					Type:  field.TypeJSON,
 					Ident: "map[string]interface{}",
 				},
-				Annotations: map[string]any{FieldAnnotation: Field(2)},
+				Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
 			},
 		},
-		Annotations: map[string]any{MessageAnnotation: Message()},
+		Annotations: map[string]any{MessageAnnotation: annotation.Message()},
 	}
 	post := &gen.Type{
 		Name: "Post",
@@ -173,13 +173,13 @@ func TestLoadAdapter_FailedSchemaReferencedByEdgeReturnsRootCause(t *testing.T) 
 			Name:        "id",
 			Type:        &field.TypeInfo{Type: field.TypeInt64},
 			UserDefined: true,
-			Annotations: map[string]any{FieldAnnotation: Field(1)},
+			Annotations: map[string]any{FieldAnnotation: annotation.Field(1)},
 		},
 		Fields: []*gen.Field{
 			{
 				Name:        "title",
 				Type:        &field.TypeInfo{Type: field.TypeString},
-				Annotations: map[string]any{FieldAnnotation: Field(2)},
+				Annotations: map[string]any{FieldAnnotation: annotation.Field(2)},
 			},
 		},
 		Edges: []*gen.Edge{
@@ -188,14 +188,12 @@ func TestLoadAdapter_FailedSchemaReferencedByEdgeReturnsRootCause(t *testing.T) 
 				Type:   user,
 				Unique: true,
 				Annotations: map[string]any{
-					FieldAnnotation: Field(3),
+					FieldAnnotation: annotation.Field(3),
 				},
 			},
 		},
-		Annotations: map[string]any{MessageAnnotation: Message()},
+		Annotations: map[string]any{MessageAnnotation: annotation.Message()},
 	}
-	// nodeByName must include User so the edge descriptor can resolve it before
-	// the link-time check runs.
 	g := &gen.Graph{
 		Nodes: []*gen.Type{user, post},
 		Config: &gen.Config{
@@ -242,11 +240,11 @@ func fieldNumbers(t *testing.T, node *gen.Type) map[string]int {
 	result := make(map[string]int, len(node.Fields)+1)
 	fields := append([]*gen.Field{node.ID}, node.Fields...)
 	for _, fld := range fields {
-		annotation, err := extractFieldAnnotation(fld)
+		ann, _, err := fieldAnnotation(node, fld)
 		if err != nil {
 			t.Fatalf("extract field annotation for %s: %v", fld.Name, err)
 		}
-		result[fld.Name] = annotation.Number
+		result[fld.Name] = ann.Number
 	}
 	return result
 }
@@ -255,13 +253,13 @@ func TestFixGraph_SkipsUnannotatedEdgesToSkipGenSchemas(t *testing.T) {
 	hidden := &gen.Type{
 		Name:        "Hidden",
 		ID:          &gen.Field{Name: "id", Type: &field.TypeInfo{Type: field.TypeInt64}},
-		Annotations: map[string]any{MessageAnnotation: SkipGen()},
+		Annotations: map[string]any{MessageAnnotation: annotation.SkipGen()},
 	}
 	g := autoFillGraph("name")
 	user := g.Nodes[0]
 	user.Edges = []*gen.Edge{
 		{Name: "hidden", Type: hidden},
-		{Name: "pinned", Type: hidden, Annotations: map[string]any{FieldAnnotation: Field(5)}},
+		{Name: "pinned", Type: hidden, Annotations: map[string]any{FieldAnnotation: annotation.Field(5)}},
 	}
 	g.Nodes = append(g.Nodes, hidden)
 
@@ -299,11 +297,11 @@ func TestFixGraphAndLoadAdapter_SchemasWithoutIDField(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetMessageDescriptor(%s) failed: %v", name, err)
 		}
-		if md.FindFieldByName("id") != nil {
+		if md.Fields().ByName("id") != nil {
 			t.Fatalf("%s has an id field, want none", name)
 		}
 		for _, f := range fields {
-			if md.FindFieldByName(f) == nil {
+			if md.Fields().ByName(protoreflect.Name(f)) == nil {
 				t.Fatalf("%s is missing field %s", name, f)
 			}
 		}
@@ -311,8 +309,8 @@ func TestFixGraphAndLoadAdapter_SchemasWithoutIDField(t *testing.T) {
 		if err != nil {
 			t.Fatalf("FieldMap(%s) failed: %v", name, err)
 		}
-		if fm.ID() != nil {
-			t.Fatalf("FieldMap(%s).ID() = %v, want nil", name, fm.ID())
+		if fm["id"] != nil {
+			t.Fatalf("FieldMap(%s) has an id: %v", name, fm["id"])
 		}
 	}
 	fm, err := a.FieldMap("User")
@@ -320,14 +318,8 @@ func TestFixGraphAndLoadAdapter_SchemasWithoutIDField(t *testing.T) {
 		t.Fatalf("FieldMap(User) failed: %v", err)
 	}
 	friendships := fm["friendships"]
-	if friendships == nil || !friendships.IsEdgeField {
+	if friendships == nil || friendships.EntEdge == nil {
 		t.Fatalf("User.friendships edge missing from field map: %v", fm)
-	}
-	if got := friendships.EdgeIDPbStructField(); got != "" {
-		t.Fatalf("EdgeIDPbStructField() = %q, want empty for a composite-ID target", got)
-	}
-	if friendships.EdgeIDPbStructFieldDesc() != nil {
-		t.Fatal("EdgeIDPbStructFieldDesc() must be nil for a composite-ID target")
 	}
 }
 

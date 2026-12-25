@@ -4,7 +4,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/field"
-	"github.com/go-sphere/entc-extensions/entproto"
+	"github.com/go-sphere/entc-extensions/entproto/annotation"
 )
 
 // Item has no entproto annotations and requires WithAutoFill.
@@ -24,7 +24,7 @@ type Hidden struct {
 }
 
 func (Hidden) Annotations() []schema.Annotation {
-	return []schema.Annotation{entproto.SkipGen()}
+	return []schema.Annotation{annotation.SkipGen()}
 }
 
 func (Hidden) Fields() []ent.Field {

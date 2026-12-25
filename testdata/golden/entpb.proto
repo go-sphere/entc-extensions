@@ -42,6 +42,8 @@ message Post {
 
   IPV4 ip_v4 = 10;
 
+  Visibility visibility = 11;
+
   User author = 9;
 
   enum Status {
@@ -61,8 +63,18 @@ message Post {
 
     IP_V4_HIGH = 2;
   }
+
+  enum Visibility {
+    VISIBILITY_UNSPECIFIED = 0;
+
+    VISIBILITY_ALL = 1;
+
+    VISIBILITY_ME = 2;
+  }
 }
 
+// User is an account.
+// Its password never leaves the server.
 message User {
   int64 id = 1;
 
@@ -112,6 +124,16 @@ message User {
 
   optional google.protobuf.Field.Kind kind = 26;
 
+  Tier tier = 27;
+
+  string token = 28;
+
+  optional string optional_token = 29;
+
+  // Hash of the password.
+  string password = 30;
+
+  // Posts written by the user.
   repeated Post posts = 16;
 
   repeated Group groups = 17;
@@ -122,5 +144,13 @@ message User {
     OPTIONAL_LEVEL_LOW = 1;
 
     OPTIONAL_LEVEL_HIGH = 2;
+  }
+
+  enum Tier {
+    TIER_UNSPECIFIED = 0;
+
+    TIER_FREE = 1;
+
+    TIER_PRO = 2;
   }
 }

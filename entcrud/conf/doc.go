@@ -11,9 +11,9 @@
 //			conf.WithIgnoreFields("password_hash"),
 //			conf.WithCustomFieldConverter(user.FieldBirthday, conv.ToEntUserBirthday),
 //		),
-//	).Apply(conf.WithStrictTypeCheck(true))
+//	)
 //
-// Strict type checking is on by default: incompatible field pairs make
-// BindFiles return a [*TypeMismatchListError] whose items name the field and
-// suggest a [WithCustomFieldConverter] fix.
+// Fields with incompatible types make BindFiles return a
+// [*TypeMismatchListError] whose items name the field and suggest a
+// [WithCustomFieldConverter] or [WithIgnoreFields] fix.
 package conf

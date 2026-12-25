@@ -3,9 +3,10 @@ package tests
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
-	entgen "github.com/go-sphere/entc-extensions/entcrud"
+	"github.com/go-sphere/entc-extensions/entcrud"
 	"github.com/go-sphere/entc-extensions/entcrud/conf"
 	"github.com/go-sphere/entc-extensions/testdata/api/entpb"
 	"github.com/go-sphere/entc-extensions/testdata/internal/pkg/database/ent"
@@ -13,31 +14,7 @@ import (
 	"github.com/go-sphere/entc-extensions/testdata/internal/pkg/render/entmap"
 )
 
-func TestEntcrudStrictTypeCheck(t *testing.T) {
-	cfg := conf.NewFilesConf(
-		filepath.Join(t.TempDir(), "out"),
-		"bind",
-		conf.NewEntity(
-			ent.User{},
-			entpb.User{},
-			[]any{ent.UserCreate{}},
-		),
-	)
-
-	err := entgen.BindFiles(cfg)
-	if err == nil {
-		t.Fatalf("[entcrud] expected strict type check to fail without custom converter for birthday")
-	}
-	var mismatch *conf.TypeMismatchListError
-	if !errors.As(err, &mismatch) {
-		t.Fatalf("[entcrud] expected *conf.TypeMismatchListError, got %T (%v)", err, err)
-	}
-	if len(mismatch.Items) == 0 {
-		t.Fatalf("[entcrud] expected at least one type mismatch item")
-	}
-}
-
-func TestEntcrudStrictTypeCheck_PostIPV4(t *testing.T) {
+func TestEntcrudReportsEveryTypeMismatch(t *testing.T) {
 	cfg := conf.NewFilesConf(
 		filepath.Join(t.TempDir(), "out"),
 		"bind",
@@ -48,16 +25,16 @@ func TestEntcrudStrictTypeCheck_PostIPV4(t *testing.T) {
 			conf.WithCustomFieldConverter(post.FieldStatus, entmap.ToEntPost_Status),
 		),
 	)
-
-	err := entgen.BindFiles(cfg)
-	if err == nil {
-		t.Fatalf("[entcrud] expected strict type check to fail without custom converter for ip_v4")
+	mismatch, ok := errors.AsType[*conf.TypeMismatchListError](entcrud.BindFiles(cfg))
+	if !ok {
+		t.Fatal("BindFiles did not return a TypeMismatchListError")
 	}
-	var mismatch *conf.TypeMismatchListError
-	if !errors.As(err, &mismatch) {
-		t.Fatalf("[entcrud] expected *conf.TypeMismatchListError, got %T (%v)", err, err)
+	var fields []string
+	for _, item := range mismatch.Items {
+		fields = append(fields, item.Field)
 	}
-	if len(mismatch.Items) != 1 || mismatch.Items[0].Field != "IPV4" {
-		t.Fatalf("[entcrud] expected IPV4 mismatch item, got %+v", mismatch.Items)
+	slices.Sort(fields)
+	if want := []string{"IPV4", "Visibility"}; !slices.Equal(fields, want) {
+		t.Errorf("mismatched fields = %v, want %v", fields, want)
 	}
 }

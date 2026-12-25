@@ -20,12 +20,22 @@ jobs:
           cache-dependency-path: "**/go.sum"
       - name: Install fixture tools
         run: make -C testdata init
+      - name: Install golangci-lint
+        env:
+          GOTOOLCHAIN: auto
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+      - name: Install nilaway
+        env:
+          GOTOOLCHAIN: auto
+        run: go install go.uber.org/nilaway/cmd/nilaway@v0.0.0-20261112030514-ccd005690d1e
       # make test regenerates the testdata module (proto -> ent -> conv ->
-      # crud) and then verifies every module, so it must come before the
-      # dependency check: testdata/go.mod tracks the generated code.
+      # crud) and then verifies both modules, so it must come before the
+      # dependency check and lint, which need the generated code.
       - name: Test
         run: make test
       - name: Check dependencies
         run: make tidy-check
+      - name: Lint
+        run: make lint
       - name: Build
         run: make build
