@@ -102,4 +102,4 @@ An empty Ent value and the protobuf value 0 convert to each other. For any other
 
 ## License
 
-MIT License - see [LICENSE](../LICENSE) for details.
+**entc-extensions** is released under the MIT license. [See LICENSE](../LICENSE) for details.

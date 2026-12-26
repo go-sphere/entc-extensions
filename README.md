@@ -18,4 +18,4 @@ A program links only the packages it imports. To upgrade from v0.0.6 or earlier,
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) for details.
+**entc-extensions** is released under the MIT license. [See LICENSE](LICENSE) for details.
