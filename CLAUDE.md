@@ -51,13 +51,6 @@ The `testdata` module has its own Makefile with `init` (installs `buf` + `protoc
 
 One tag releases all generators. `testdata` is never tagged.
 
-```bash
-make tag TAG=v0.0.1   # creates and pushes v0.0.1
-make tag-delete TAG=v0.0.1
-```
-
-`make tag` checks local and `origin` refs and aborts if the tag exists; overwriting is allowed only with `FORCE=1` when `TAG` contains a `-` pre-release suffix.
-
 The module requirements of the generators reach the applications that use `entproto/annotation`, and can raise their dependency versions. Add a dependency only with a good reason; `jhump/protoreflect` was removed because of it.
 
 ## Public API
