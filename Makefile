@@ -2,12 +2,10 @@ GO ?= go
 GOLANGCI_LINT ?= golangci-lint
 NILAWAY ?= nilaway
 
-GO_MOD_DIRS := . testdata
-DIRECT_DEPS_TEMPLATE := {{if and (not .Main) (not .Indirect) (not .Replace)}}{{.Path}}{{end}}
+# Build against the versions in go.mod, not a surrounding go.work.
+export GOWORK := off
 
-# Resolve go-sphere modules straight from GitHub, bypassing the module proxy
-# and its cached "@latest", which lags behind freshly pushed tags.
-DIRECT_ORIGIN := GOPRIVATE=github.com/go-sphere/*
+MODULES := . testdata
 FORCE ?= 0
 
 .DEFAULT_GOAL := check
@@ -15,50 +13,35 @@ FORCE ?= 0
 .PHONY: deps-update tidy tidy-check fmt build test lint lint-all check verify regen update-golden
 .PHONY: tag tag-delete
 
+# Runs a command in every module and stops at the first failure.
+define each
+@set -e; for dir in $(MODULES); do \
+	echo "==> $$dir: $@"; \
+	(cd $$dir && $(1)); \
+done
+endef
+
+# GOPRIVATE skips the module proxy, which lags behind freshly pushed tags.
+deps-update: export GOPRIVATE := github.com/go-sphere/*
 deps-update:
-	@set -eu; \
-	for dir in $(GO_MOD_DIRS); do \
-		echo "==> updating $$dir"; \
-		( cd "$$dir"; \
-		  GOWORK=off $(DIRECT_ORIGIN) $(GO) mod tidy; \
-		  deps="$$(GOWORK=off $(DIRECT_ORIGIN) $(GO) list -m -f '$(DIRECT_DEPS_TEMPLATE)' all)"; \
-		  if [ -n "$$deps" ]; then GOWORK=off $(DIRECT_ORIGIN) $(GO) get -u $$deps; fi; \
-		  GOWORK=off $(DIRECT_ORIGIN) $(GO) mod tidy ); \
-	done
+	$(call each,$(GO) mod tidy && $(GO) list -m -f '{{if not (or .Main .Indirect .Replace)}}{{.Path}}{{end}}' all | xargs -r $(GO) get -u && $(GO) mod tidy)
 
 tidy:
-	@set -eu; \
-	for dir in $(GO_MOD_DIRS); do \
-		echo "==> tidying $$dir"; \
-		( cd "$$dir" && GOWORK=off $(GO) mod tidy ); \
-	done
+	$(call each,$(GO) mod tidy)
 
-# Non-mutating counterpart of tidy, for CI: fails if any module's go.mod/go.sum
-# is not what a consumer would resolve. testdata's go.mod tracks the code the
-# generators write there, so CI runs it after the regeneration step.
+# Changes nothing: fails if a go.mod or go.sum is not tidy. testdata's go.mod
+# tracks the code the generators write there, so CI runs it after the
+# regeneration step.
 tidy-check:
-	@set -eu; \
-	for dir in $(GO_MOD_DIRS); do \
-		echo "==> checking dependencies in $$dir"; \
-		( cd "$$dir" && GOWORK=off $(GO) mod tidy -diff ); \
-	done
+	$(call each,$(GO) mod tidy -diff)
 
 fmt:
-	@set -eu; \
-	for dir in $(GO_MOD_DIRS); do \
-		echo "==> formatting $$dir"; \
-		( cd "$$dir" && $(GO) fmt ./... && \
-		  $(GOLANGCI_LINT) fmt --no-config --enable gofmt --enable goimports ); \
-	done
+	$(call each,$(GOLANGCI_LINT) fmt --no-config --enable gofmt --enable goimports)
 
 # -o /dev/null: testdata holds main packages (the generators), and compiling
 # them must not drop binaries into the tree.
 build:
-	@set -eu; \
-	for dir in $(GO_MOD_DIRS); do \
-		echo "==> building $$dir"; \
-		( cd "$$dir" && $(GO) build -o /dev/null ./... ); \
-	done
+	$(call each,$(GO) build -o /dev/null ./...)
 
 test: regen verify
 
@@ -68,22 +51,15 @@ test: regen verify
 NILAWAY_EXCLUDE := internal/pkg/database/ent/enttest/enttest.go,internal/pkg/database/ent/user/where.go
 
 lint:
-	@set -eu; \
-	for dir in $(GO_MOD_DIRS); do \
-		echo "==> linting $$dir"; \
-		( cd "$$dir"; \
-		  $(GOLANGCI_LINT) fmt --no-config --enable gofmt --enable goimports --diff; \
-		  $(GO) vet ./...; \
-		  $(GOLANGCI_LINT) run --no-config; \
-		  $(NILAWAY) -exclude-errors-in-files $(NILAWAY_EXCLUDE) ./... ); \
-	done
+	$(call each,$(GOLANGCI_LINT) fmt --no-config --enable gofmt --enable goimports --diff && \
+		$(GO) vet ./... && \
+		$(GOLANGCI_LINT) run --no-config && \
+		$(NILAWAY) -exclude-errors-in-files $(NILAWAY_EXCLUDE) ./...)
 
 # Backward-compatible alias.
 lint-all: lint
 
-check: tidy-check
-	$(MAKE) lint
-	$(MAKE) test
+check: tidy-check lint test
 
 verify:
 	$(GO) test ./...
